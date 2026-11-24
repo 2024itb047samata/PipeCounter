@@ -1,0 +1,1000 @@
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Image,
+  TextInput,
+  PanResponder,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useState, useEffect, useRef } from 'react';
+import * as ImagePicker from 'expo-image-picker';
+import { Picker } from '@react-native-picker/picker';
+import { countTubes, saveScan } from '../services/api';
+import * as ImageManipulator from 'expo-image-manipulator';
+
+
+export default function HomeScreen({ currentUser }) {
+const [selectedImage, setSelectedImage] = useState(null);
+const [originalImage, setOriginalImage] = useState(null);
+const [selectedBatchId, setSelectedBatchId] = useState('');
+const [activeTool, setActiveTool] = useState('PAN');
+const [zoom, setZoom] = useState(1);
+const [materialNo, setMaterialNo] = useState('');
+const [materialDesc, setMaterialDesc] = useState('');
+const currentHour = new Date().getHours();
+const [tubeSize, setTubeSize] = useState('');
+const [quantity, setQuantity] = useState('');
+const [status, setStatus] = useState('');
+const [plantDisplay, setPlantDisplay] = useState('');
+const [isCounting, setIsCounting] = useState(false);
+const [tubeCount, setTubeCount] = useState(null);
+const [selection, setSelection] = useState(null);
+const selectionStart = useRef(null);
+const [imageSize, setImageSize] = useState({
+  width: 0,
+  height: 0,
+});
+const [sourceImageSize, setSourceImageSize] = useState({
+  width: 0,
+  height: 0,
+});
+const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+const dragStart = useRef(null);
+const activeToolRef = useRef(activeTool);
+activeToolRef.current = activeTool;
+const panOffsetRef = useRef(panOffset);
+panOffsetRef.current = panOffset;
+const scrollViewRef = useRef(null);
+const resultsSectionY = useRef(0);
+
+useEffect(() => {
+  if (tubeCount !== null) {
+    scrollViewRef.current?.scrollTo({
+      y: resultsSectionY.current,
+      animated: true,
+    });
+  }
+}, [tubeCount]);
+
+const currentShift =
+  currentHour >= 6 && currentHour < 14
+    ? 'A'
+    : currentHour >= 14 && currentHour < 22
+    ? 'B'
+    : 'C';
+const previewBatchId = () => {
+  if (!plantDisplay || !status) return '';
+
+  const now = new Date();
+
+  const monthCodes = [
+    '1', '2', '3', '4', '5', '6',
+    '7', '8', '9', 'A', 'B', 'C'
+  ];
+
+  const year = String(now.getFullYear()).slice(-1);
+  const month = monthCodes[now.getMonth()];
+  const day = String(now.getDate()).padStart(2, '0');
+
+  const plant = plantDisplay === 'Plant 1-0788' ? 'A' : 'B';
+  const product = '2';
+
+  return `${year}${month}${day}${plant}${product}${currentShift}---`;
+};
+const cropDataRef = useRef({});
+const panResponder = useRef(
+  PanResponder.create({
+    onStartShouldSetPanResponder: () =>
+      ['PAN', 'ENCIRCLE PART'].includes(activeToolRef.current),
+
+    onMoveShouldSetPanResponder: () =>
+      ['PAN', 'ENCIRCLE PART'].includes(activeToolRef.current),
+
+    onPanResponderGrant: (event) => {
+      const { locationX, locationY } = event.nativeEvent;
+
+      if (activeToolRef.current === 'PAN') {
+        dragStart.current = { ...panOffsetRef.current };
+      } else {
+        selectionStart.current = { x: locationX, y: locationY };
+        setSelection({
+          x: locationX,
+          y: locationY,
+          width: 0,
+          height: 0,
+        });
+      }
+    },
+
+    onPanResponderMove: (event, gestureState) => {
+      if (activeToolRef.current === 'PAN' && dragStart.current) {
+        setPanOffset({
+          x: dragStart.current.x + gestureState.dx,
+          y: dragStart.current.y + gestureState.dy,
+        });
+      }
+
+      if (
+        activeToolRef.current === 'ENCIRCLE PART' &&
+        selectionStart.current
+      ) {
+        const start = selectionStart.current;
+
+        setSelection({
+          x: Math.min(start.x, start.x + gestureState.dx),
+          y: Math.min(start.y, start.y + gestureState.dy),
+          width: Math.abs(gestureState.dx),
+          height: Math.abs(gestureState.dy),
+        });
+      }
+    },
+
+onPanResponderRelease: async (event, gestureState) => {
+  if (activeToolRef.current === 'PAN') {
+    dragStart.current = null;
+    return;
+  }
+
+  if (!selectionStart.current) return;
+
+  const start = selectionStart.current;
+
+  const selectionX = Math.min(start.x, start.x + gestureState.dx);
+  const selectionY = Math.min(start.y, start.y + gestureState.dy);
+  const selectionWidth = Math.abs(gestureState.dx);
+  const selectionHeight = Math.abs(gestureState.dy);
+
+  if (selectionWidth > 20 && selectionHeight > 20) {
+    try {
+      const {
+        selectedImage,
+        sourceImageSize,
+        imageOffsetX,
+        imageOffsetY,
+        imageFitScale,
+      } = cropDataRef.current;
+
+      if (!selectedImage || !sourceImageSize.width || !imageFitScale) {
+        return;
+      }
+
+      const originX = Math.max(
+        0,
+        Math.floor((selectionX - imageOffsetX) / imageFitScale)
+      );
+
+      const originY = Math.max(
+        0,
+        Math.floor((selectionY - imageOffsetY) / imageFitScale)
+      );
+
+      const right = Math.min(
+        sourceImageSize.width,
+        Math.ceil(
+          (selectionX + selectionWidth - imageOffsetX) / imageFitScale
+        )
+      );
+
+      const bottom = Math.min(
+        sourceImageSize.height,
+        Math.ceil(
+          (selectionY + selectionHeight - imageOffsetY) / imageFitScale
+        )
+      );
+
+      const cropWidth = right - originX;
+      const cropHeight = bottom - originY;
+
+      if (cropWidth <= 0 || cropHeight <= 0) {
+        return;
+      }
+
+      const croppedImage = await ImageManipulator.manipulateAsync(
+        selectedImage,
+        [
+          {
+            crop: {
+              originX,
+              originY,
+              width: cropWidth,
+              height: cropHeight,
+            },
+          },
+        ],
+        {
+          compress: 1,
+          format: ImageManipulator.SaveFormat.JPEG,
+        }
+      );
+
+      setSelectedImage(croppedImage.uri);
+
+      Image.getSize(croppedImage.uri, (width, height) => {
+        setSourceImageSize({ width, height });
+      });
+
+      setSelection(null);
+      setZoom(1);
+      setPanOffset({ x: 0, y: 0 });
+      setTubeCount(null);
+
+    } catch (error) {
+      console.log('IMAGE CROP ERROR:', error);
+    }
+  }
+
+  selectionStart.current = null;
+},
+  })
+).current;
+
+const pickImage = async () => {
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images'],
+    allowsEditing: true,
+    quality: 1,
+  });
+
+  if (!result.canceled) {
+    const uri = result.assets[0].uri;
+    setSelectedImage(uri);
+    setOriginalImage(uri);
+
+    Image.getSize(uri, (width, height) => {
+      setSourceImageSize({ width, height });
+    });
+
+    setZoom(1);
+    setSelection(null);
+    setPanOffset({ x: 0, y: 0 });
+    setTubeCount(null);
+  }
+};
+
+const takePhoto = async () => {
+  const permission = await ImagePicker.requestCameraPermissionsAsync();
+
+  if (!permission.granted) {
+    alert('Camera permission is required.');
+    return;
+  }
+
+  const result = await ImagePicker.launchCameraAsync({
+    allowsEditing: true,
+    quality: 1,
+  });
+
+  if (!result.canceled) {
+    const uri = result.assets[0].uri;
+    setSelectedImage(uri);
+    setOriginalImage(uri);
+
+    Image.getSize(uri, (width, height) => {
+      setSourceImageSize({ width, height });
+    });
+
+    setZoom(1);
+    setSelection(null);
+    setPanOffset({ x: 0, y: 0 });
+    setTubeCount(null);
+  }
+};
+
+const handleCountTubes = async () => {
+  if (!selectedImage) {
+    alert('Please select an image first.');
+    return;
+  }
+    if (!plantDisplay) {
+    alert('Please select a plant first.');
+    return;
+  }
+
+  if (!status) {
+    alert('Please select a status first.');
+    return;
+  }
+
+  try {
+    setIsCounting(true);
+    setTubeCount(null);
+
+    const result = await countTubes(selectedImage);
+
+    setTubeCount(result.count);
+
+    const savedScan = await saveScan(selectedImage, {
+      tube_count: result.count,
+      plant: plantDisplay,
+      size: tubeSize || null,
+      shift: currentShift,
+      counted_by: currentUser?.id ?? null,
+    });
+
+    setSelectedBatchId(savedScan.batch_id);
+
+    console.log('SCAN SAVED:', savedScan);
+
+  } catch (error) {
+    console.log(
+      'COUNTING/SAVING ERROR:',
+      error.response?.data || error.message
+    );
+  } finally {
+    setIsCounting(false);
+  }
+};
+
+const imageFitScale =
+  sourceImageSize.width && imageSize.width
+    ? Math.min(
+        imageSize.width / sourceImageSize.width,
+        imageSize.height / sourceImageSize.height
+      )
+    : 1;
+
+const fittedImageWidth = sourceImageSize.width * imageFitScale;
+const fittedImageHeight = sourceImageSize.height * imageFitScale;
+
+const imageOffsetX = (imageSize.width - fittedImageWidth) / 2;
+const imageOffsetY = (imageSize.height - fittedImageHeight) / 2;
+
+cropDataRef.current = {
+  selectedImage,
+  sourceImageSize,
+  imageOffsetX,
+  imageOffsetY,
+  imageFitScale,
+};
+
+  return (
+  <SafeAreaView style={styles.container}>
+    <ScrollView ref={scrollViewRef}>
+      <View style={styles.header}>
+
+        <View>
+          <Text style={styles.appName}>PIPE COUNTER</Text>
+          <Text style={styles.tagline}>
+            Smart Industrial Tube Counting
+          </Text>
+        </View>
+
+        <TouchableOpacity style={styles.profileButton}>
+          <Text style={styles.profileText}>S</Text>
+        </TouchableOpacity>
+
+      </View>
+      <View style={styles.imageCard}>
+        <Text style={styles.sectionTitle}>Tube Image</Text>
+
+    <View style={styles.imagePlaceholder}>
+      {selectedImage ? (
+        <View
+          style={styles.imageCanvas}
+          onLayout={(event) => {
+            const { width, height } = event.nativeEvent.layout;
+            setImageSize({ width, height });
+          }}
+          {...(['PAN', 'ENCIRCLE PART'].includes(activeTool)
+            ? panResponder.panHandlers
+            : {})}
+        >
+          <Image
+            source={{ uri: selectedImage }}
+            style={{
+              position: 'absolute',
+              width: fittedImageWidth,
+              height: fittedImageHeight,
+              left: imageOffsetX,
+              top: imageOffsetY,
+              transform: [
+                { translateX: panOffset.x },
+                { translateY: panOffset.y },
+                { scale: zoom },
+              ],
+            }}
+            resizeMode="contain"
+          />
+
+          {selection && (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: selection.x,
+                top: selection.y,
+                width: selection.width,
+                height: selection.height,
+                borderWidth: 2,
+                borderColor: '#F59E0B',
+                borderRadius: 999,
+                backgroundColor: 'rgba(245,158,11,0.10)',
+              }}
+            />
+          )}
+        </View>
+        ) : (
+          <>
+            <Text style={styles.placeholderIcon}>📷</Text>
+            <Text style={styles.placeholderText}>
+              Upload or capture a tube image
+            </Text>
+            <Text style={styles.hintText}>
+              Supports stacked and individual tubes
+            </Text>
+          </>
+        )}
+    </View>
+
+    <View style={styles.buttonRow}>
+        <TouchableOpacity style={styles.actionButton} onPress={pickImage}>
+            <Text style={styles.buttonText}>Gallery</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+            style={styles.actionButton} onPress={takePhoto}>
+            <Text style={styles.buttonText}>Camera</Text>
+        </TouchableOpacity>
+    </View>
+        <TouchableOpacity
+          style={[
+            styles.countButton,
+            (!selectedImage || isCounting) && styles.disabledButton,
+          ]}
+          disabled={!selectedImage || isCounting}
+          onPress={handleCountTubes}
+        >
+          <Text style={styles.countButtonText}>
+            {isCounting ? 'COUNTING...' : 'COUNT TUBES'}
+          </Text>
+        </TouchableOpacity>
+
+        <View style={styles.toolbar}>
+          {[
+            'PAN',
+            'ADD CIRCLE',
+            'ADD SQUARE',
+            'DELETE',
+            'ZOOM IN',
+            'ZOOM OUT',
+            'RESET',
+            'ENCIRCLE PART',
+          ].map((item) => (
+            <TouchableOpacity
+              key={item}
+              onPress={() => {
+                setActiveTool(item);
+                if (item === 'DELETE') {
+                  setSelectedImage(null);
+                  setSelection(null);
+                  setZoom(1);
+                  setTubeCount(null);
+                  setImageSize({ width: 0, height: 0 });
+                  setPanOffset({ x: 0, y: 0 });
+                  setOriginalImage(null);
+                  setSourceImageSize({ width: 0, height: 0 });
+                  }
+                  if (item === 'ZOOM IN') {
+                    setZoom(prev => Math.min(prev + 0.3, 3));
+                  }
+                  if (item === 'ZOOM OUT') {
+                    setZoom(prev => Math.max(prev - 0.3, 1));
+                  }
+                  if (item === 'RESET') {
+                    if (originalImage) {
+                      setSelectedImage(originalImage);
+
+                      Image.getSize(originalImage, (width, height) => {
+                        setSourceImageSize({ width, height });
+                      });
+                    }
+
+                    setSelection(null);
+                    setZoom(1);
+                    setPanOffset({ x: 0, y: 0 });
+                    setTubeCount(null);
+                  }
+                }}
+              style={[
+                styles.toolButton,
+                (item === 'RESET' || item === 'ENCIRCLE PART') && {
+                  width: '48%',
+                },
+                item === 'DELETE' && {
+                borderColor: '#3d0f0f',
+                backgroundColor: '#b11818',
+              },
+              activeTool === item && {
+                backgroundColor: '#164E63',
+                borderColor: '#38BDF8',
+                borderWidth: 2,
+              },
+              ]}>
+              <Text style={styles.toolButtonText}>{item}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <View style={styles.batchCard}>
+        <Text style={styles.sectionTitle}>Batch Information</Text>
+        <View style={[styles.fieldContainer, { flex: 1 }]}>
+          <Text style={styles.fieldLabel}>Plant Display</Text>
+          <View style={styles.pickerContainer}>
+            <Picker
+              selectedValue={plantDisplay}
+              onValueChange={(value) => {
+              setPlantDisplay(value);
+              setSelectedBatchId('');
+            }}
+              dropdownIconColor="#38BDF8"
+              style={styles.picker}>
+              <Picker.Item label="Select Plant" value="" />
+              <Picker.Item label="Plant 1-0788" value="Plant 1-0788" />
+              <Picker.Item label="Plant 2-0789" value="Plant 2-0789" />
+            </Picker>
+          </View>
+        </View>
+
+      <View style={styles.fieldRow}>
+        <View style={[styles.fieldContainer, { flex: 1 }]}>
+          <Text style={styles.fieldLabel}>Status</Text>
+          <View style={styles.pickerContainer}>
+          <Picker
+            selectedValue={status}
+            onValueChange={(value) => {
+              setStatus(value);
+              setSelectedBatchId('');
+            }}
+            dropdownIconColor="#38BDF8"
+            style={styles.picker}>
+            <Picker.Item label="Select Status" value="" />
+            <Picker.Item label="KB" value="KB" />
+            <Picker.Item label="WB" value="WB" />
+            <Picker.Item label="RC" value="RC" />
+            <Picker.Item label="RL" value="RL" />
+          </Picker>
+          </View>
+        </View>
+
+          <View style={[styles.fieldContainer, { flex: 1 }]}>
+            <Text style={styles.fieldLabel}>Batch ID</Text>
+            <View style={styles.pickerContainer}>
+              <Text
+                style={{
+                  color: '#FFFFFF',
+                  fontSize: 14,
+                  paddingHorizontal: 10,
+                }}
+              >
+                {selectedBatchId || previewBatchId()}
+              </Text>
+            </View>
+          </View>
+          </View>
+
+          <View style={styles.fieldRow}>
+          <View style={styles.halfField}>
+            <Text style={styles.fieldLabel}>Tube Size</Text>
+            <TextInput
+              style={styles.fieldInput}
+              placeholder="Enter tube size"
+              placeholderTextColor="#9CA3AF"
+              value={tubeSize}
+              onChangeText={(value) => setTubeSize(value.slice(0, 15))}
+              maxLength={15}
+            />
+          </View>
+
+          <View style={styles.halfField}>
+            <Text style={styles.fieldLabel}>Quantity</Text>
+            <TextInput
+              style={styles.fieldInput}
+              placeholder="Enter quantity"
+              placeholderTextColor="#9CA3AF"
+              value={quantity}
+              keyboardType="decimal-pad"
+              onChangeText={(value) => {
+                if (/^\d{0,3}(\.\d{0,3})?$/.test(value)) {
+                  setQuantity(value);
+                }
+              }}
+            />
+          </View>
+        </View>
+
+        <View style={[styles.fieldContainer, { marginTop: 16 }]}>
+          <Text style={styles.fieldLabel}>Material No.</Text>
+          <TextInput
+            style={styles.fieldInput}
+            placeholder="Enter material number"
+            placeholderTextColor="#9CA3AF"
+              value={materialNo}
+              onChangeText={(value) => {
+                const numericValue = value.replace(/[^0-9]/g, '');
+                setMaterialNo(numericValue.slice(0, 18));
+              }}
+              keyboardType="number-pad"
+              maxLength={18}
+          />
+        </View>
+        <View style={styles.fieldContainer}>
+          <Text style={styles.fieldLabel}>Material Description</Text>
+          <TextInput
+            style={styles.fieldInput}
+            placeholder="Enter material description"
+            placeholderTextColor="#9CA3AF"
+              value={materialDesc}
+              onChangeText={(value) => setMaterialDesc(value.slice(0, 100))}
+              maxLength={100}
+            textAlignVertical="top"/>
+        </View>
+        <View style={styles.fieldRow}>
+          <View style={styles.halfField}>
+            <Text style={styles.fieldLabel}>Date</Text>
+            <TextInput
+              style={styles.fieldInput}
+              value={new Date().toLocaleDateString('en-GB')}
+              editable={false}
+              placeholderTextColor="#9CA3AF"/>
+          </View>
+
+          <View style={styles.halfField}>
+            <Text style={styles.fieldLabel}>Counted By</Text>
+            <TextInput
+              style={[styles.fieldInput , { width: 100 }]}
+                value={String(currentUser?.id ?? '')}
+                editable={false}
+                placeholder="User ID"
+                placeholderTextColor="#9CA3AF"/>
+          </View>
+
+          <View style={styles.fieldContainer}>
+            <Text style={styles.fieldLabel}>Shift</Text>
+            <TextInput
+            style={[styles.fieldInput, { width: 100 }]}
+            placeholder="Enter shift"
+            value={currentShift}
+            editable={false}
+            placeholderTextColor="#9CA3AF"/>
+        </View>
+
+        </View>
+        </View>
+      </View>
+
+    <View
+      style={styles.resultCard}
+      onLayout={(event) => {
+        resultsSectionY.current = event.nativeEvent.layout.y;
+      }}>
+      <Text style={styles.resultTitle}>Counting Results</Text>
+        <Text style={styles.resultSubtitle}>
+          AI-powered tube detection summary
+        </Text>
+
+      <View style={styles.totalCount}>
+        <Text style={styles.countLabel}>TOTAL TUBES</Text>
+        <Text style={styles.countValue}>
+          {tubeCount !== null ? tubeCount : '--'}
+        </Text>
+      </View>
+    </View>
+
+    </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+  flex: 1,
+  backgroundColor: '#000000',
+},
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 20,
+    backgroundColor: '#1F2937',
+  },
+
+  appName: {
+    color: '#38BDF8',
+    fontSize: 20,
+    fontWeight: 'bold',
+  },
+
+  tagline: {
+    color: '#9CA3AF',
+    fontSize: 12,
+    marginTop: 5,
+  },
+
+  profileButton: {
+    backgroundColor: '#38BDF8',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  profileText: {
+    color: '#101820',
+    fontWeight: 'bold',
+  },
+
+  imageCard: {
+  backgroundColor: '#1F2937',
+  margin: 16,
+  padding: 16,
+  borderRadius: 16,
+  borderWidth: 1,
+  borderColor: '#374151',
+},
+
+sectionTitle: {
+  color: '#F9FAFB',
+  fontSize: 23,
+  fontWeight: 'bold',
+  marginBottom: 15,
+},
+
+imagePlaceholder: {
+  height: 200,
+  backgroundColor: '#101820',
+  borderWidth: 1,
+  borderColor: '#374151',
+  borderStyle: 'dashed',
+  borderRadius: 12,
+  justifyContent: 'center',
+  alignItems: 'center',
+},
+
+placeholderIcon: {
+  fontSize: 38,
+  marginBottom: 10,
+},
+
+placeholderText: {
+  color: '#F9FAFB',
+  fontSize: 14,
+  fontWeight: '600',
+},
+
+hintText: {
+  color: '#9CA3AF',
+  fontSize: 11,
+  marginTop: 7,
+},
+
+buttonRow: {
+  flexDirection: 'row',
+  gap: 12,
+  marginTop: 15,
+},
+
+actionButton: {
+  flex: 1,
+  backgroundColor: '#38BDF8',
+  paddingVertical: 13,
+  borderRadius: 10,
+  alignItems: 'center',
+},
+
+buttonText: {
+  color: '#101820',
+  fontWeight: 'bold',
+  fontSize: 13,
+},
+countButton: {
+  backgroundColor: '#F59E0B',
+  marginTop: 20,
+  marginBottom: 20,
+  paddingVertical: 16,
+  borderRadius: 12,
+  alignItems: 'center',
+},
+
+disabledButton: {
+  backgroundColor: '#4B5563',
+  opacity: 0.6,
+},
+
+countButtonText: {
+  color: '#000000',
+  fontSize: 16,
+  fontWeight: 'bold',
+  letterSpacing: 1.2,
+},
+
+toolbar: {
+  flexDirection: 'row',
+  flexWrap: 'wrap',
+  justifyContent: 'space-between',
+  marginHorizontal: 16,
+  marginTop: 12,
+  marginBottom: 20,
+  rowGap: 12,
+},
+
+toolButton: {
+  width: '31.5%',
+  minHeight: 48,
+  backgroundColor: '#111827',
+  borderWidth: 1,
+  borderColor: '#38BDF8',
+  borderRadius: 9,
+  justifyContent: 'center',
+  alignItems: 'center',
+  paddingHorizontal: 4,
+  paddingVertical: 8,
+},
+
+toolButtonText: {
+  color: 'white',
+  fontSize: 10,
+  fontWeight: 'bold',
+  textAlign: 'center',
+},
+
+batchCard: {
+  backgroundColor: '#111827',
+  marginHorizontal: 5,
+  marginTop: 20,
+  marginBottom: 20,
+  padding: 20,
+  borderRadius: 18,
+  borderWidth: 1,
+  borderColor: '#374151',
+},
+
+fieldContainer: {
+  marginBottom: 16,
+},
+
+halfField: {
+  flex: 1,
+},
+
+fieldLabel: {
+  color: '#F9FAFB',
+  fontSize: 13,
+  fontWeight: '600',
+  marginBottom: 8,
+},
+
+fieldInput: {
+  height: 48,
+  width: '100%' ,
+  backgroundColor: '#000000',
+  borderWidth: 1,
+  borderColor: '#374151',
+  borderRadius: 9,
+  paddingHorizontal: 10,
+  color: '#FFFFFF',
+  fontSize: 14,
+},
+
+pickerContainer: {
+  height: 48,
+  backgroundColor: '#000000',
+  borderWidth: 1,
+  borderColor: '#374151',
+  borderRadius: 9,
+  justifyContent: 'center',
+  overflow: 'hidden',
+},
+
+picker: {
+  color: '#FFFFFF',
+  width: '100%',
+},
+
+fieldRow: {
+  flexDirection: 'row',
+  gap: 12,
+},
+
+resultCard: {
+  backgroundColor: '#111827',
+  marginHorizontal: 16,
+  marginBottom: 25,
+  padding: 20,
+  borderRadius: 18,
+  borderWidth: 1,
+  borderColor: '#374151',
+},
+
+resultTitle: {
+  color: '#F9FAFB',
+  fontSize: 19,
+  fontWeight: 'bold',
+},
+
+resultSubtitle: {
+  color: '#9CA3AF',
+  fontSize: 11,
+  marginTop: 5,
+  marginBottom: 20,
+},
+
+totalCount: {
+  backgroundColor: '#000000',
+  borderRadius: 14,
+  padding: 22,
+  alignItems: 'center',
+  borderWidth: 1,
+  borderColor: '#38BDF8',
+},
+
+countLabel: {
+  color: '#9CA3AF',
+  fontSize: 12,
+  fontWeight: '600',
+  letterSpacing: 1.5,
+},
+
+countValue: {
+  color: '#38BDF8',
+  fontSize: 42,
+  fontWeight: 'bold',
+  marginTop: 8,
+},
+
+imageCanvas: {
+  width: '100%',
+  height: 200,
+  position: 'relative',
+  overflow: 'hidden',
+  borderRadius: 12,
+},
+
+previewImage: {
+  width: '100%',
+  height: '100%',
+},
+
+markerPosition: {
+  position: 'absolute',
+  alignItems: 'center',
+  zIndex: 10,
+},
+
+numberMarker: {
+  width: 30,
+  height: 30,
+  borderRadius: 15,
+  backgroundColor: '#0EA5E9',
+  borderWidth: 1.5,
+  borderColor: '#FFFFFF',
+  alignItems: 'center',
+  justifyContent: 'center',
+},
+
+markerText: {
+  color: '#FFFFFF',
+  fontSize: 12,
+  fontWeight: 'bold',
+},
+
+confidenceBadge: {
+  position: 'absolute',
+  left: 34,
+  top: -5,
+  backgroundColor: '#F59E0B',
+  paddingHorizontal: 8,
+  paddingVertical: 5,
+  borderRadius: 12,
+  minWidth: 48,
+  alignItems: 'center',
+},
+
+confidenceText: {
+  color: '#111827',
+  fontSize: 11,
+  fontWeight: 'bold',
+},
+});

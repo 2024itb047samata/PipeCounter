@@ -19,6 +19,21 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow Pipe Counter to access photos.",
+          "savePhotosPermission": "Allow Pipe Counter to save annotated tube images.",
+          "granularPermissions": [
+            "photo"
+          ]
+        }
+      ],
+      "expo-sharing",
+      "@react-native-community/datetimepicker"
+    ]
   }
 }

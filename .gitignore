@@ -55,3 +55,5 @@ venv/
 *.db
 *.sqlite3
 backend/uploads/
+# Claude configuration
+.claude/

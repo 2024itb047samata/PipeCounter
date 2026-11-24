@@ -1,12 +1,14 @@
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Image,
-  TextInput,
-  PanResponder,
+View,
+Text,
+StyleSheet,
+ScrollView,
+TouchableOpacity,
+Image,
+TextInput,
+PanResponder,
+Animated,
+Easing,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import React, { useState, useEffect, useRef } from 'react';
@@ -30,6 +32,8 @@ const [quantity, setQuantity] = useState('');
 const [status, setStatus] = useState('');
 const [plantDisplay, setPlantDisplay] = useState('');
 const [isCounting, setIsCounting] = useState(false);
+const [countingStatus, setCountingStatus] = useState('');
+const progressAnim = useRef(new Animated.Value(0)).current;
 const [tubeCount, setTubeCount] = useState(null);
 const [selection, setSelection] = useState(null);
 const selectionStart = useRef(null);
@@ -58,6 +62,26 @@ useEffect(() => {
     });
   }
 }, [tubeCount]);
+
+useEffect(() => {
+  if (!isCounting) {
+    progressAnim.setValue(0);
+    return;
+  }
+
+  const animation = Animated.loop(
+    Animated.timing(progressAnim, {
+      toValue: 1,
+      duration: 1200,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    })
+  );
+
+  animation.start();
+
+  return () => animation.stop();
+}, [isCounting]);
 
 const currentShift =
   currentHour >= 6 && currentHour < 14
@@ -300,9 +324,12 @@ const handleCountTubes = async () => {
 
   try {
     setIsCounting(true);
+    setCountingStatus('Uploading image and analysing tubes...');
     setTubeCount(null);
 
     const result = await countTubes(selectedImage);
+
+    setCountingStatus('Saving counting results...');
 
     setTubeCount(result.count);
 
@@ -324,8 +351,9 @@ const handleCountTubes = async () => {
       error.response?.data || error.message
     );
   } finally {
-    setIsCounting(false);
-  }
+  setIsCounting(false);
+  setCountingStatus('');
+}
 };
 
 const imageFitScale =
@@ -438,20 +466,7 @@ cropDataRef.current = {
             style={styles.actionButton} onPress={takePhoto}>
             <Text style={styles.buttonText}>Camera</Text>
         </TouchableOpacity>
-    </View>
-        <TouchableOpacity
-          style={[
-            styles.countButton,
-            (!selectedImage || isCounting) && styles.disabledButton,
-          ]}
-          disabled={!selectedImage || isCounting}
-          onPress={handleCountTubes}
-        >
-          <Text style={styles.countButtonText}>
-            {isCounting ? 'COUNTING...' : 'COUNT TUBES'}
-          </Text>
-        </TouchableOpacity>
-
+      </View>
         <View style={styles.toolbar}>
           {[
             'PAN',
@@ -662,6 +677,48 @@ cropDataRef.current = {
 
         </View>
         </View>
+        <TouchableOpacity
+          style={[
+            styles.countButton,
+            (!selectedImage || isCounting) && styles.disabledButton,
+          ]}
+          disabled={!selectedImage || isCounting}
+          onPress={handleCountTubes}
+        >
+          <Text style={styles.countButtonText}>
+            {isCounting ? 'COUNTING...' : 'COUNT TUBES'}
+          </Text>
+        </TouchableOpacity>
+
+        {isCounting && (
+          <View style={styles.progressContainer}>
+            <Text style={styles.progressText}>
+              {countingStatus}
+            </Text>
+
+            <View style={styles.progressTrack}>
+              <Animated.View
+                style={[
+                  styles.progressBar,
+                  {
+                    transform: [
+                      {
+                        translateX: progressAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [-120, 300],
+                        }),
+                      },
+                    ],
+                  },
+                ]}
+              />
+            </View>
+
+            <Text style={styles.progressHint}>
+              Please wait while PipeCounter processes your image...
+            </Text>
+          </View>
+        )}
       </View>
 
     <View
@@ -679,6 +736,15 @@ cropDataRef.current = {
         <Text style={styles.countValue}>
           {tubeCount !== null ? tubeCount : '--'}
         </Text>
+        {tubeCount !== null &&
+          quantity.trim() !== '' &&
+          Number(quantity) !== tubeCount && (
+            <Text style={styles.mismatchText}>
+              {Number(quantity) > tubeCount
+                ? `Short by ${Number(quantity) - tubeCount} tubes`
+                : `Over by ${tubeCount - Number(quantity)} tubes`}
+            </Text>
+        )}
       </View>
     </View>
 
@@ -996,5 +1062,49 @@ confidenceText: {
   color: '#111827',
   fontSize: 11,
   fontWeight: 'bold',
+},
+progressContainer: {
+  marginHorizontal: 16,
+  marginBottom: 20,
+  padding: 15,
+  backgroundColor: '#111827',
+  borderRadius: 12,
+  borderWidth: 1,
+  borderColor: '#374151',
+},
+
+progressText: {
+  color: '#38BDF8',
+  fontSize: 13,
+  fontWeight: '600',
+  marginBottom: 12,
+},
+
+progressTrack: {
+  height: 8,
+  backgroundColor: '#374151',
+  borderRadius: 10,
+  overflow: 'hidden',
+},
+
+progressBar: {
+  width: '35%',
+  height: 8,
+  backgroundColor: '#F59E0B',
+  borderRadius: 10,
+},
+
+progressHint: {
+  color: '#9CA3AF',
+  fontSize: 11,
+  marginTop: 10,
+},
+
+mismatchText: {
+  color: '#EF4444',
+  fontSize: 13,
+  fontWeight: 'bold',
+  marginTop: 12,
+  textAlign: 'center',
 },
 });

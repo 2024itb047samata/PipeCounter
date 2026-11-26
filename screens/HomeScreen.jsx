@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Picker } from '@react-native-picker/picker';
 import { countTubes, saveScan } from '../services/api';
 import * as ImageManipulator from 'expo-image-manipulator';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 
 
 export default function HomeScreen({ currentUser }) {
@@ -54,6 +55,9 @@ const panOffsetRef = useRef(panOffset);
 panOffsetRef.current = panOffset;
 const scrollViewRef = useRef(null);
 const resultsSectionY = useRef(0);
+const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+const [showScanner, setShowScanner] = useState(false);
+const [scanned, setScanned] = useState(false);
 
 useEffect(() => {
   if (tubeCount !== null) {
@@ -390,6 +394,26 @@ const fittedImageHeight = sourceImageSize.height * imageFitScale;
 const imageOffsetX = (imageSize.width - fittedImageWidth) / 2;
 const imageOffsetY = (imageSize.height - fittedImageHeight) / 2;
 
+const handleBarcodeScanned = ({ data }) => {
+  if (scanned) return;
+
+  const raw = String(data).trim();
+  const material = raw.match(/\b\d{16}\b/)?.[0];
+
+  if (!material) {
+    setScanned(true);
+    alert('No valid 16-digit Material No. found.');
+    setScanned(false);
+    return;
+  }
+
+  setScanned(true);
+  setMaterialNo(material);
+  setShowScanner(false);
+
+  alert('Material No. scanned successfully!');
+}; 
+
 cropDataRef.current = {
   selectedImage,
   sourceImageSize,
@@ -678,6 +702,22 @@ cropDataRef.current = {
               keyboardType="number-pad"
               maxLength={18}
           />
+            <TouchableOpacity
+              style={styles.scanButton}
+              onPress={async () => {
+                if (!cameraPermission?.granted) {
+                  const permission = await requestCameraPermission();
+                  if (!permission.granted) return;
+                }
+
+                setScanned(false);
+                setShowScanner(true);
+              }}
+            >
+              <Text style={styles.scanButtonText}>
+                ▦ SCAN QR / BARCODE
+              </Text>
+            </TouchableOpacity>
         </View>
         <View style={styles.fieldContainer}>
           <Text style={styles.fieldLabel}>Material Description</Text>
@@ -794,6 +834,40 @@ cropDataRef.current = {
     </View>
 
     </ScrollView>
+    {showScanner && (
+  <View style={styles.scannerOverlay}>
+    <Text style={styles.scannerTitle}>Scan Bundle Tag</Text>
+
+    <CameraView
+      style={styles.camera}
+      facing="back"
+      barcodeScannerSettings={{
+        barcodeTypes: [
+          'qr',
+          'code128',
+          'code39',
+          'ean13',
+          'ean8',
+          'upc_a',
+          'upc_e',
+          'itf14',
+        ],
+      }}
+      onBarcodeScanned={scanned ? undefined : handleBarcodeScanned}
+    />
+
+    <Text style={styles.scannerHint}>
+      Align the QR code or barcode inside the camera
+    </Text>
+
+    <TouchableOpacity
+      style={styles.closeScannerButton}
+      onPress={() => setShowScanner(false)}
+    >
+      <Text style={styles.scanButtonText}>CLOSE SCANNER</Text>
+    </TouchableOpacity>
+  </View>
+)}
     </SafeAreaView>
   );
 }
@@ -1173,5 +1247,62 @@ mismatchText: {
   fontWeight: 'bold',
   marginTop: 12,
   textAlign: 'center',
+},
+scanButton: {
+  backgroundColor: '#164E63',
+  borderColor: '#38BDF8',
+  borderWidth: 1,
+  padding: 13,
+  borderRadius: 10,
+  alignItems: 'center',
+  marginTop: 8,
+  marginBottom: 12,
+},
+
+scanButtonText: {
+  color: '#FFFFFF',
+  fontWeight: 'bold',
+  fontSize: 13,
+},
+
+scannerOverlay: {
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  right: 0,
+  bottom: 0,
+  backgroundColor: '#000000',
+  zIndex: 100,
+  padding: 20,
+  justifyContent: 'center',
+},
+
+scannerTitle: {
+  color: '#38BDF8',
+  fontSize: 22,
+  fontWeight: 'bold',
+  textAlign: 'center',
+  marginBottom: 20,
+},
+
+camera: {
+  width: '100%',
+  height: 350,
+  borderRadius: 16,
+  overflow: 'hidden',
+},
+
+scannerHint: {
+  color: '#D1D5DB',
+  textAlign: 'center',
+  marginTop: 18,
+},
+
+closeScannerButton: {
+  backgroundColor: '#7F1D1D',
+  padding: 14,
+  borderRadius: 10,
+  alignItems: 'center',
+  marginTop: 25,
 },
 });

@@ -1,4 +1,7 @@
 
+import os
+import uuid
+import io
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,8 +16,15 @@ from scan_database import (
     get_scan_db,
     generate_batch_sequence
 )
-import os
-import uuid
+from fastapi.responses import StreamingResponse
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    SimpleDocTemplate, Paragraph, Spacer,
+    Table, TableStyle, Image as PDFImage
+)
 
 app = FastAPI(
     title="Pipe Counter API",
@@ -128,6 +138,121 @@ def get_scans():
         "total": len(scans),
         "scans": [dict(scan) for scan in scans]
     }
+
+@app.get("/scans/{scan_id}/audit-pdf")
+def download_audit_pdf(scan_id: int):
+    connection = get_scan_db()
+
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT * FROM scans WHERE id = ?",
+            (scan_id,)
+        )
+        scan = cursor.fetchone()
+
+        if scan is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Scan not found."
+            )
+
+        scan = dict(scan)
+    finally:
+        connection.close()
+
+    buffer = io.BytesIO()
+
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=18 * mm,
+        leftMargin=18 * mm,
+        topMargin=18 * mm,
+        bottomMargin=18 * mm
+    )
+
+    styles = getSampleStyleSheet()
+    story = []
+
+    title_style = ParagraphStyle(
+        "AuditTitle",
+        parent=styles["Title"],
+        textColor=colors.HexColor("#164E63"),
+        fontSize=20,
+        spaceAfter=8
+    )
+
+    story.append(Paragraph("PIPECOUNTER", title_style))
+    story.append(Paragraph(
+        "TUBE COUNTING — AUDIT REPORT",
+        styles["Heading2"]
+    ))
+    story.append(Spacer(1, 15))
+
+    details = [
+        ["Audit Field", "Recorded Value"],
+        ["Batch ID", str(scan.get("batch_id") or "—")],
+        ["Plant", str(scan.get("plant") or "—")],
+        ["Status", str(scan.get("status") or "—")],
+        ["Tube Size", str(scan.get("size") or "—")],
+        ["Shift", str(scan.get("shift") or "—")],
+        ["Timestamp", str(scan.get("created_at") or "—")],
+        ["Counted By (User ID)", str(scan.get("counted_by") or "—")],
+        ["AI Tube Count", str(scan.get("tube_count") or 0)],
+    ]
+
+    table = Table(details, colWidths=[55 * mm, 110 * mm])
+
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#164E63")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTNAME", (0, 1), (0, -1), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+        ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#F1F5F9")),
+        ("PADDING", (0, 0), (-1, -1), 9),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+
+    story.append(table)
+    story.append(Spacer(1, 20))
+
+    story.append(Paragraph(
+        "ANNOTATED TUBE IMAGE",
+        styles["Heading2"]
+    ))
+    story.append(Spacer(1, 10))
+
+    image_path = scan.get("annotated_image_path")
+
+    if image_path and os.path.exists(image_path):
+        story.append(
+            PDFImage(
+                image_path,
+                width=165 * mm,
+                height=110 * mm,
+                kind="proportional"
+            )
+        )
+    else:
+        story.append(Paragraph(
+            "Annotated image is unavailable for this scan.",
+            styles["Normal"]
+        ))
+
+    doc.build(story)
+    buffer.seek(0)
+
+    filename = f"PipeCounter_Audit_{scan.get('batch_id', scan_id)}.pdf"
+
+    return StreamingResponse(
+        buffer,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"'
+        }
+    )
 
 @app.delete("/scans/{scan_id}")
 def delete_scan(scan_id: int):

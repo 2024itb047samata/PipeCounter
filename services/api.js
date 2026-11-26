@@ -87,4 +87,8 @@ export const getImageUrl = (imagePath) => {
 
   return `${API.defaults.baseURL}/${normalizedPath}`;
 };
+
+export const getAuditPdfUrl = (batchId) => {
+  return `${API.defaults.baseURL}/scans/batch/${encodeURIComponent(batchId)}/audit-pdf`;
+};
 export default API;

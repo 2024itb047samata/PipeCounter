@@ -8,7 +8,7 @@ import {
   Image,
   Alert,
 } from 'react-native';
-import { getScans, deleteScan, getImageUrl } from '../services/api';
+import { getScans, deleteScan, getImageUrl, getAuditPdfUrl } from '../services/api';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Picker } from '@react-native-picker/picker';
 import * as MediaLibrary from 'expo-media-library';
@@ -69,6 +69,70 @@ const filteredScans = scans.filter((scan) => {
   return matchesBatchId && matchesPlant && matchesDate;
 });
 
+const handleDownloadPdf = async () => {
+  const batchId = selectedScan?.batch_id;
+
+  if (!batchId) {
+    Alert.alert('Error', 'Batch ID not found.');
+    return;
+  }
+
+  try {
+    const pdfUrl = getAuditPdfUrl(batchId);
+
+    const fileName = `PipeCounter_Audit_${batchId}.pdf`;
+
+    const permissions =
+      await FileSystem.StorageAccessFramework
+        .requestDirectoryPermissionsAsync();
+
+    if (!permissions.granted) {
+      return;
+    }
+
+    const downloadPath =
+      FileSystem.cacheDirectory + fileName;
+
+    const result = await FileSystem.downloadAsync(
+      pdfUrl,
+      downloadPath
+    );
+
+    const fileContent =
+      await FileSystem.readAsStringAsync(result.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+
+    const savedFile =
+      await FileSystem.StorageAccessFramework.createFileAsync(
+        permissions.directoryUri,
+        fileName,
+        'application/pdf'
+      );
+
+    await FileSystem.writeAsStringAsync(
+      savedFile,
+      fileContent,
+      {
+        encoding: FileSystem.EncodingType.Base64,
+      }
+    );
+
+    Alert.alert(
+      'PDF Saved',
+      `${fileName} saved successfully to your selected folder.`
+    );
+
+  } catch (error) {
+    console.error('PDF SAVE ERROR:', error);
+
+    Alert.alert(
+      'Save Failed',
+      'Unable to save the PDF. Please try again.'
+    );
+  }
+};
+
 const handleDownload = async () => {
   if (!reportImage) {
     Alert.alert('Image unavailable', 'No annotated image found.');
@@ -79,30 +143,18 @@ const handleDownload = async () => {
     const fileUri =
       FileSystem.cacheDirectory + `annotated_tubes_${Date.now()}.jpg`;
 
-    const result = await FileSystem.downloadAsync(
-      reportImage,
-      fileUri
-    );
-
-    const available = await Sharing.isAvailableAsync();
-
-    if (!available) {
-      Alert.alert('Unavailable', 'Sharing is not available on this device.');
-      return;
-    }
+    const result = await FileSystem.downloadAsync(reportImage, fileUri);
 
     await Sharing.shareAsync(result.uri, {
       mimeType: 'image/jpeg',
       dialogTitle: 'Save Annotated Tube Image',
       UTI: 'public.jpeg',
     });
-
   } catch (error) {
-    console.error('Download error:', error);
+    console.error('JPEG DOWNLOAD ERROR:', error);
     Alert.alert('Error', 'Unable to download the image.');
   }
 };
-
 
 const handleApplyFilters = () => {
   setAppliedFilters({
@@ -224,14 +276,27 @@ return (
       </View>
     </View>
     <TouchableOpacity
-    style={styles.downloadButton}
-    onPress={handleDownload}
-    activeOpacity={0.8}
-  >
-    <Text style={styles.downloadButtonText}>
-      ↓  Download JPEG
-    </Text>
-  </TouchableOpacity>
+      style={styles.downloadButton}
+      onPress={handleDownload}
+      activeOpacity={0.8}
+    >
+      <Text style={styles.downloadButtonText}>
+        ↓ Download Annotated Image (JPEG)
+      </Text>
+    </TouchableOpacity>
+
+    <TouchableOpacity
+      style={[
+        styles.downloadButton,
+        { backgroundColor: '#F59E0B', marginTop: 0 }
+      ]}
+      onPress={handleDownloadPdf}
+      activeOpacity={0.8}
+    >
+      <Text style={[styles.downloadButtonText, { color: '#111827' }]}>
+        ↓ Download Audit Report (PDF)
+      </Text>
+    </TouchableOpacity>
   </ScrollView>
   ) : (
   <ScrollView showsVerticalScrollIndicator={false}>
@@ -563,7 +628,7 @@ downloadButton: {
   alignItems: 'center',
   justifyContent: 'center',
   marginTop: 20,
-  marginBottom: 25,
+  marginBottom: 15,
 },
 
 downloadButtonText: {

@@ -22,7 +22,7 @@ export default function HomeScreen({ currentUser }) {
 const [selectedImage, setSelectedImage] = useState(null);
 const [originalImage, setOriginalImage] = useState(null);
 const [selectedBatchId, setSelectedBatchId] = useState('');
-const [activeTool, setActiveTool] = useState('PAN');
+const [activeTool, setActiveTool] = useState('');
 const [zoom, setZoom] = useState(1);
 const [materialNo, setMaterialNo] = useState('');
 const [materialDesc, setMaterialDesc] = useState('');
@@ -36,6 +36,7 @@ const [countingStatus, setCountingStatus] = useState('');
 const progressAnim = useRef(new Animated.Value(0)).current;
 const [tubeCount, setTubeCount] = useState(null);
 const [selection, setSelection] = useState(null);
+const [circles, setCircles] = useState([]);
 const selectionStart = useRef(null);
 const [imageSize, setImageSize] = useState({
   width: 0,
@@ -112,10 +113,7 @@ const cropDataRef = useRef({});
 const panResponder = useRef(
   PanResponder.create({
     onStartShouldSetPanResponder: () =>
-      ['PAN', 'ENCIRCLE PART'].includes(activeToolRef.current),
-
-    onMoveShouldSetPanResponder: () =>
-      ['PAN', 'ENCIRCLE PART'].includes(activeToolRef.current),
+      ['PAN', 'ENCIRCLE PART', 'ADD CIRCLE'].includes(activeToolRef.current),
 
     onPanResponderGrant: (event) => {
       const { locationX, locationY } = event.nativeEvent;
@@ -142,7 +140,7 @@ const panResponder = useRef(
       }
 
       if (
-        activeToolRef.current === 'ENCIRCLE PART' &&
+        ['ENCIRCLE PART', 'ADD CIRCLE'].includes(activeToolRef.current) &&
         selectionStart.current
       ) {
         const start = selectionStart.current;
@@ -163,6 +161,25 @@ onPanResponderRelease: async (event, gestureState) => {
   }
 
   if (!selectionStart.current) return;
+
+  if (activeToolRef.current === 'ADD CIRCLE') {
+  const start = selectionStart.current;
+
+  const circle = {
+    x: Math.min(start.x, start.x + gestureState.dx),
+    y: Math.min(start.y, start.y + gestureState.dy),
+    width: Math.abs(gestureState.dx),
+    height: Math.abs(gestureState.dy),
+  };
+
+  if (circle.width > 10 && circle.height > 10) {
+    setCircles(previous => [...previous, circle]);
+  }
+
+  setSelection(null);
+  selectionStart.current = null;
+  return;
+}
 
   const start = selectionStart.current;
 
@@ -241,6 +258,7 @@ onPanResponderRelease: async (event, gestureState) => {
       });
 
       setSelection(null);
+      setCircles([]);
       setZoom(1);
       setPanOffset({ x: 0, y: 0 });
       setTubeCount(null);
@@ -273,6 +291,7 @@ const pickImage = async () => {
 
     setZoom(1);
     setSelection(null);
+    setCircles([]);
     setPanOffset({ x: 0, y: 0 });
     setTubeCount(null);
   }
@@ -302,6 +321,7 @@ const takePhoto = async () => {
 
     setZoom(1);
     setSelection(null);
+    setCircles([]);
     setPanOffset({ x: 0, y: 0 });
     setTubeCount(null);
   }
@@ -406,7 +426,7 @@ cropDataRef.current = {
             const { width, height } = event.nativeEvent.layout;
             setImageSize({ width, height });
           }}
-          {...(['PAN', 'ENCIRCLE PART'].includes(activeTool)
+          {...(['PAN', 'ENCIRCLE PART','ADD CIRCLE'].includes(activeTool)
             ? panResponder.panHandlers
             : {})}
         >
@@ -426,6 +446,23 @@ cropDataRef.current = {
             }}
             resizeMode="contain"
           />
+          {circles.map((circle, index) => (
+  <View
+    key={index}
+    pointerEvents="none"
+    style={{
+      position: 'absolute',
+      left: circle.x,
+      top: circle.y,
+      width: circle.width,
+      height: circle.height,
+      borderWidth: 2,
+      borderColor: '#F59E0B',
+      borderRadius: 999,
+      backgroundColor: 'transparent',
+    }}
+  />
+))}
 
           {selection && (
             <View
@@ -467,71 +504,79 @@ cropDataRef.current = {
             <Text style={styles.buttonText}>Camera</Text>
         </TouchableOpacity>
       </View>
+
         <View style={styles.toolbar}>
           {[
-            'PAN',
-            'ADD CIRCLE',
-            'ADD SQUARE',
-            'DELETE',
-            'ZOOM IN',
-            'ZOOM OUT',
-            'RESET',
-            'ENCIRCLE PART',
-          ].map((item) => (
-            <TouchableOpacity
-              key={item}
-              onPress={() => {
-                setActiveTool(item);
-                if (item === 'DELETE') {
-                  setSelectedImage(null);
-                  setSelection(null);
-                  setZoom(1);
-                  setTubeCount(null);
-                  setImageSize({ width: 0, height: 0 });
-                  setPanOffset({ x: 0, y: 0 });
-                  setOriginalImage(null);
-                  setSourceImageSize({ width: 0, height: 0 });
-                  }
-                  if (item === 'ZOOM IN') {
-                    setZoom(prev => Math.min(prev + 0.3, 3));
-                  }
-                  if (item === 'ZOOM OUT') {
-                    setZoom(prev => Math.max(prev - 0.3, 1));
-                  }
-                  if (item === 'RESET') {
-                    if (originalImage) {
-                      setSelectedImage(originalImage);
-
-                      Image.getSize(originalImage, (width, height) => {
-                        setSourceImageSize({ width, height });
-                      });
+            ['PAN', 'ADD CIRCLE', 'ZOOM IN'],
+            ['ZOOM OUT', 'RESET', 'ENCIRCLE PART'],
+            ['DELETE'],
+          ].map((row, rowIndex) => (
+            <View
+              key={rowIndex}
+              style={[
+                styles.toolbarRow,
+                row.length === 1 && styles.lastToolbarRow,
+              ]}
+            >
+              {row.map((item) => (
+                <TouchableOpacity
+                    key={item}
+                    onPressIn={() => setActiveTool(item)}
+                    onPressOut={() => {
+                      if (item === 'DELETE') {
+                        setActiveTool('');
+                      }
+                    }}
+                    onPress={() => {
+                      if (item === 'DELETE') {
+                      setSelectedImage(null);
+                      setSelection(null);
+                      setCircles([]);
+                      setZoom(1);
+                      setTubeCount(null);
+                      setImageSize({ width: 0, height: 0 });
+                      setPanOffset({ x: 0, y: 0 });
+                      setOriginalImage(null);
+                      setSourceImageSize({ width: 0, height: 0 });
                     }
 
-                    setSelection(null);
-                    setZoom(1);
-                    setPanOffset({ x: 0, y: 0 });
-                    setTubeCount(null);
-                  }
-                }}
-              style={[
-                styles.toolButton,
-                (item === 'RESET' || item === 'ENCIRCLE PART') && {
-                  width: '48%',
-                },
-                item === 'DELETE' && {
-                borderColor: '#3d0f0f',
-                backgroundColor: '#b11818',
-              },
-              activeTool === item && {
-                backgroundColor: '#164E63',
-                borderColor: '#38BDF8',
-                borderWidth: 2,
-              },
-              ]}>
-              <Text style={styles.toolButtonText}>{item}</Text>
-            </TouchableOpacity>
+                    if (item === 'ZOOM IN') {
+                      setZoom(prev => Math.min(prev + 0.3, 3));
+                    }
+
+                    if (item === 'ZOOM OUT') {
+                      setZoom(prev => Math.max(prev - 0.3, 1));
+                    }
+
+                    if (item === 'RESET') {
+                      if (originalImage) {
+                        setSelectedImage(originalImage);
+
+                        Image.getSize(originalImage, (width, height) => {
+                          setSourceImageSize({ width, height });
+                        });
+                      }
+
+                      setSelection(null);
+                      setCircles([]);
+                      setZoom(1);
+                      setPanOffset({ x: 0, y: 0 });
+                      setTubeCount(null);
+                    }
+                  }}
+                style={[
+                  styles.toolButton,
+                  item === 'DELETE' && styles.deleteToolButton,
+                  activeTool === item && item !== 'DELETE' && styles.activeToolButton,
+                ]}
+                >
+                  <Text style={styles.toolButtonText}>{item}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
           ))}
         </View>
+
         <View style={styles.batchCard}>
         <Text style={styles.sectionTitle}>Batch Information</Text>
         <View style={[styles.fieldContainer, { flex: 1 }]}>
@@ -876,34 +921,56 @@ countButtonText: {
   letterSpacing: 1.2,
 },
 
+
 toolbar: {
-  flexDirection: 'row',
-  flexWrap: 'wrap',
-  justifyContent: 'space-between',
-  marginHorizontal: 16,
-  marginTop: 12,
+  marginHorizontal: 0,
+  marginTop: 16,
   marginBottom: 20,
-  rowGap: 12,
+  gap: 10,
+},
+
+toolbarRow: {
+  flexDirection: 'row',
+  justifyContent: 'space-between',
+  gap: 10,
+},
+
+lastToolbarRow: {
+  justifyContent: 'center',
 },
 
 toolButton: {
-  width: '31.5%',
-  minHeight: 48,
+  flex: 1,
+  height: 46,
   backgroundColor: '#111827',
   borderWidth: 1,
   borderColor: '#38BDF8',
-  borderRadius: 9,
+  borderRadius: 10,
   justifyContent: 'center',
   alignItems: 'center',
   paddingHorizontal: 4,
-  paddingVertical: 8,
 },
 
 toolButtonText: {
-  color: 'white',
-  fontSize: 10,
-  fontWeight: 'bold',
+  color: '#E5E7EB',
+  fontSize: 11,
+  fontWeight: '700',
   textAlign: 'center',
+},
+
+deleteToolButton: {
+  marginTop : 10,
+  flex: 0,
+  width: '48%',
+  backgroundColor: '#7F1D1D',
+  borderColor: '#EF4444',
+  borderWidth: 2,
+},
+
+activeToolButton: {
+  backgroundColor: '#164E63',
+  borderColor: '#38BDF8',
+  borderWidth: 2,
 },
 
 batchCard: {

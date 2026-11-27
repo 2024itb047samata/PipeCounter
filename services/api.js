@@ -1,4 +1,5 @@
 import axios from 'axios';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const API = axios.create({
   baseURL: 'http://10.21.170.149:8000',
@@ -7,11 +8,39 @@ const API = axios.create({
   },
 });
 
+const TOKEN_KEY = 'access_token';
+
+export const saveAuthToken = async (token) => {
+  await AsyncStorage.setItem(TOKEN_KEY, token);
+};
+
+export const getAuthToken = async () => {
+  return await AsyncStorage.getItem(TOKEN_KEY);
+};
+
+export const clearAuthToken = async () => {
+  await AsyncStorage.removeItem(TOKEN_KEY);
+};
+
+API.interceptors.request.use(async (config) => {
+  const token = await getAuthToken();
+
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+
+  return config;
+});
+
 export const loginUser = async (email, password) => {
   const response = await API.post('/auth/login', {
     email,
     password,
   });
+
+  if (response.data.access_token) {
+    await saveAuthToken(response.data.access_token);
+  }
 
   return response.data;
 };
@@ -78,17 +107,19 @@ export const deleteScan = async (scanId) => {
   return response.data;
 };
 
-export const getImageUrl = (imagePath) => {
-  if (!imagePath) return null;
+export const getAuthenticatedImageSource = async (scanId, imageType) => {
+  const token = await getAuthToken();
 
-  const normalizedPath = imagePath
-    .replace(/\\/g, '/')
-    .replace(/^\/+/, '');
-
-  return `${API.defaults.baseURL}/${normalizedPath}`;
+  return {
+    uri: `${API.defaults.baseURL}/scans/${scanId}/image/${imageType}`,
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  };
 };
 
 export const getAuditPdfUrl = (batchId) => {
   return `${API.defaults.baseURL}/scans/batch/${encodeURIComponent(batchId)}/audit-pdf`;
 };
+
 export default API;

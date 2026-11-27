@@ -8,7 +8,7 @@ import {
   Image,
   Alert,
 } from 'react-native';
-import { getScans, deleteScan, getImageUrl, getAuditPdfUrl } from '../services/api';
+import { getScans, deleteScan, getAuthenticatedImageSource, getAuthToken, getAuditPdfUrl } from '../services/api';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Picker } from '@react-native-picker/picker';
 import * as MediaLibrary from 'expo-media-library';
@@ -79,6 +79,7 @@ const handleDownloadPdf = async () => {
 
   try {
     const pdfUrl = getAuditPdfUrl(batchId);
+    const token = await getAuthToken();
 
     const fileName = `PipeCounter_Audit_${batchId}.pdf`;
 
@@ -95,7 +96,12 @@ const handleDownloadPdf = async () => {
 
     const result = await FileSystem.downloadAsync(
       pdfUrl,
-      downloadPath
+      downloadPath,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
     );
 
     const fileContent =
@@ -143,7 +149,17 @@ const handleDownload = async () => {
     const fileUri =
       FileSystem.cacheDirectory + `annotated_tubes_${Date.now()}.jpg`;
 
-    const result = await FileSystem.downloadAsync(reportImage, fileUri);
+    const token = await getAuthToken();
+
+    const result = await FileSystem.downloadAsync(
+      reportImage,
+      fileUri,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
 
     await Sharing.shareAsync(result.uri, {
       mimeType: 'image/jpeg',
@@ -231,11 +247,11 @@ return (
       <Text style={styles.imagePreviewTitle}>Annotated Tube Image</Text>
 
       {reportImage ? (
-        <Image
-          source={{ uri: reportImage }}
-          style={styles.reportPreview}
-          resizeMode="contain"
-        />
+      <Image
+        source={reportImage}
+        style={styles.reportPreview}
+        resizeMode="contain"
+      />
       ) : (
         <View style={styles.imagePlaceholder}>
           <Text style={styles.imagePlaceholderText}>
@@ -373,8 +389,13 @@ return (
       activeOpacity={0.8}
       onPress={() => {
         setSelectedScan(scan);
-        setReportImage(getImageUrl(scan.annotated_image_path));
-        setSelectedReport(true);
+       setSelectedReport(true);
+        getAuthenticatedImageSource(scan.id, 'annotated')
+          .then(setReportImage)
+          .catch((error) => {
+            console.log('IMAGE LOAD ERROR:', error.message);
+            setReportImage(null);
+          });
       }}>
       <View style={styles.cardTopRow}>
         <View>

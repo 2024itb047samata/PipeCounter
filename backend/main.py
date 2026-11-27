@@ -2,13 +2,13 @@
 import os
 import uuid
 import io
-from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
+from fastapi import FastAPI, Depends
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from database import engine, Base
 import httpx
 from fastapi import UploadFile, File, Form, HTTPException
-from auth import router as auth_router
+from auth import router as auth_router, get_current_user
 import sqlite3
 from datetime import datetime
 from scan_database import (
@@ -36,12 +36,6 @@ Base.metadata.create_all(bind=engine)
 create_scan_table()
 os.makedirs("uploads", exist_ok=True)
 
-app.mount(
-    "/uploads",
-    StaticFiles(directory="uploads"),
-    name="uploads"
-)
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -67,7 +61,9 @@ HF_IMAGE_API_URL = "https://npisb-pipecountapp.hf.space/detectImage"
 
 
 @app.post("/count-tubes")
-async def count_tubes(file: UploadFile = File(...)):
+async def count_tubes(
+    file: UploadFile = File(...),
+    current_user = Depends(get_current_user)):
 
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(
@@ -121,15 +117,16 @@ async def count_tubes(file: UploadFile = File(...)):
         )
 
 @app.get("/scans")
-def get_scans():
+def get_scans(current_user = Depends(get_current_user)):
     connection = get_scan_db()
     cursor = connection.cursor()
 
     cursor.execute("""
         SELECT *
         FROM scans
+        WHERE counted_by = ?
         ORDER BY created_at DESC
-    """)
+    """, (current_user.id,))
 
     scans = cursor.fetchall()
     connection.close()
@@ -139,15 +136,54 @@ def get_scans():
         "scans": [dict(scan) for scan in scans]
     }
 
-@app.get("/scans/batch/{batch_id}/audit-pdf")
-def download_audit_pdf(batch_id: str):
+@app.get("/scans/{scan_id}/image/{image_type}")
+def get_scan_image(
+    scan_id: int,
+    image_type: str,
+    current_user = Depends(get_current_user)
+):
     connection = get_scan_db()
 
     try:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT * FROM scans WHERE batch_id = ?",
-            (batch_id,)
+            """
+            SELECT original_image_path, annotated_image_path
+            FROM scans
+            WHERE id = ? AND counted_by = ?
+            """,
+            (scan_id, current_user.id)
+        )
+        scan = cursor.fetchone()
+
+        if scan is None:
+            raise HTTPException(status_code=404, detail="Scan not found.")
+
+        if image_type == "original":
+            image_path = scan["original_image_path"]
+        elif image_type == "annotated":
+            image_path = scan["annotated_image_path"]
+        else:
+            raise HTTPException(status_code=400, detail="Invalid image type.")
+
+        if not image_path or not os.path.exists(image_path):
+            raise HTTPException(status_code=404, detail="Image not found.")
+
+        return FileResponse(image_path)
+
+    finally:
+        connection.close()
+
+@app.get("/scans/batch/{batch_id}/audit-pdf")
+def download_audit_pdf(batch_id: str,
+    current_user = Depends(get_current_user)):
+    connection = get_scan_db()
+
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT * FROM scans WHERE batch_id = ? AND counted_by = ?",
+            (batch_id, current_user.id)
         )
         scan = cursor.fetchone()
 
@@ -255,28 +291,26 @@ def download_audit_pdf(batch_id: str):
     )
 
 @app.delete("/scans/{scan_id}")
-def delete_scan(scan_id: int):
+def delete_scan(scan_id: int,
+    current_user = Depends(get_current_user)):
     connection = get_scan_db()
     cursor = connection.cursor()
 
     try:
         cursor.execute(
-            "SELECT original_image_path FROM scans WHERE id = ?",
-            (scan_id,)
+            "SELECT original_image_path FROM scans WHERE id = ? AND counted_by = ?",
+            (scan_id, current_user.id)
         )
         scan = cursor.fetchone()
 
         if scan is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Scan not found."
-            )
+            raise HTTPException(status_code=404, detail="Scan not found.")
 
         image_path = scan["original_image_path"]
 
         cursor.execute(
-            "DELETE FROM scans WHERE id = ?",
-            (scan_id,)
+            "DELETE FROM scans WHERE id = ? AND counted_by = ?",
+            (scan_id, current_user.id)
         )
 
         connection.commit()
@@ -302,7 +336,7 @@ async def save_scan(
     plant: str = Form(None),
     size: str = Form(None),
     shift: str = Form(None),
-    counted_by: int = Form(None)
+    current_user = Depends(get_current_user)
 ):
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Please upload a valid image.")
@@ -407,7 +441,7 @@ async def save_scan(
                 quantity,
                 image_path,
                 annotated_path,
-                counted_by
+                current_user.id
             ))
 
             connection.commit()

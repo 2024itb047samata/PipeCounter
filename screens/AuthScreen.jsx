@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import {View,Text,StyleSheet,TouchableOpacity,TextInput} from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  TextInput,
+  KeyboardAvoidingView,
+  ScrollView,
+  Platform,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
 import { loginUser, registerUser } from '../services/api';
@@ -15,7 +24,16 @@ export default function AuthScreen({ onLogin })  {
     const [name, setName] = useState('');
 
   return (
-    <SafeAreaView style={styles.container}>
+  <SafeAreaView style={styles.container}>
+    <KeyboardAvoidingView
+      style={{ flex: 1, width: '100%' }}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.card}>
 
             <Text style={styles.title}>Pipe Counter</Text>
@@ -153,38 +171,48 @@ export default function AuthScreen({ onLogin })  {
           {isLogin ? 'LOGIN' : 'CREATE ACCOUNT'}
         </Text>
       </TouchableOpacity>
-      </View>
-    </SafeAreaView>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  </SafeAreaView>
 
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#101820',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-
-  title: {
-    color: '#38BDF8',
-    fontSize: 28,
-    fontWeight: 'bold',
-  },
-  subtitle: {
-  color: '#9CA3AF',
-  fontSize: 13,
-  marginTop: 8,
-  letterSpacing: 0.5,
+container: {
+  flex: 1,
+  backgroundColor: '#101820',
 },
+
+scrollContent: {
+  flexGrow: 1,
+  justifyContent: 'center',
+  alignItems: 'center',
+  paddingVertical: 20,
+},
+
 card: {
   width: '90%',
   backgroundColor: '#1F2937',
   padding: 25,
   borderRadius: 20,
   alignItems: 'center',
+  marginVertical: 10,
 },
+
+  title: {
+    color: '#38BDF8',
+    fontSize: 28,
+    fontWeight: 'bold',
+  },
+subtitle: {
+  color: '#9CA3AF',
+  fontSize: 13,
+  marginTop: 8,
+  letterSpacing: 0.5,
+},
+
 toggleContainer: {
   flexDirection: 'row',
   backgroundColor: '#101820',

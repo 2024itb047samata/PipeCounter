@@ -366,6 +366,13 @@ const handleCountTubes = async () => {
     });
 
     setSelectedBatchId(savedScan.batch_id);
+    setSelectedImage(null);
+    setMaterialNo('');
+    setMaterialDesc('');
+    setTubeSize('');
+    setQuantity('');
+    setStatus('');
+    setPlantDisplay('');
 
     console.log('SCAN SAVED:', savedScan);
 

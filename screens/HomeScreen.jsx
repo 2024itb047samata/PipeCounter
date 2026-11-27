@@ -30,6 +30,7 @@ const [materialDesc, setMaterialDesc] = useState('');
 const currentHour = new Date().getHours();
 const [tubeSize, setTubeSize] = useState('');
 const [quantity, setQuantity] = useState('');
+const [countedQuantity, setCountedQuantity] = useState('');
 const [status, setStatus] = useState('');
 const [plantDisplay, setPlantDisplay] = useState('');
 const [isCounting, setIsCounting] = useState(false);
@@ -367,6 +368,7 @@ const handleCountTubes = async () => {
     });
 
     setSelectedBatchId(savedScan.batch_id);
+    setCountedQuantity(quantity);
     setSelectedImage(null);
     setMaterialNo('');
     setMaterialDesc('');
@@ -858,12 +860,12 @@ cropDataRef.current = {
           {tubeCount !== null ? tubeCount : '--'}
         </Text>
         {tubeCount !== null &&
-          quantity.trim() !== '' &&
-          Number(quantity) !== tubeCount && (
+          countedQuantity.trim() !== '' &&
+          Number(countedQuantity) !== tubeCount && (
             <Text style={styles.mismatchText}>
-              {Number(quantity) > tubeCount
-                ? `Short by ${Number(quantity) - tubeCount} tubes`
-                : `Over by ${tubeCount - Number(quantity)} tubes`}
+              {Number(countedQuantity) > tubeCount
+                ? `Short by ${Number(countedQuantity) - tubeCount} tubes`
+                : `Over by ${tubeCount - Number(countedQuantity)} tubes`}
             </Text>
         )}
       </View>

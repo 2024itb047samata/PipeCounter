@@ -404,22 +404,50 @@ const imageOffsetY = (imageSize.height - fittedImageHeight) / 2;
 const handleBarcodeScanned = ({ data }) => {
   if (scanned) return;
 
-  const raw = String(data).trim();
-  const material = raw.match(/\b\d{16}\b/)?.[0];
-
-  if (!material) {
-    setScanned(true);
-    alert('No valid 16-digit Material No. found.');
-    setScanned(false);
-    return;
-  }
-
   setScanned(true);
-  setMaterialNo(material);
-  setShowScanner(false);
 
-  alert('Material No. scanned successfully!');
-}; 
+  try {
+    const raw = String(data).trim();
+
+    let materialNumber = '';
+    let scannedTubeSize = '';
+
+    try {
+      const parsed = JSON.parse(raw);
+
+      materialNumber = String(
+        parsed.material_no || parsed.material_number || ''
+      );
+
+      scannedTubeSize = String(
+        parsed.tube_size || parsed.size || ''
+      );
+    } catch {
+      materialNumber = raw.match(/\b\d{16}\b/)?.[0] || '';
+    }
+
+    if (!/^\d{16}$/.test(materialNumber)) {
+      alert('Valid 16-digit Material Number not found.');
+      setScanned(false);
+      return;
+    }
+
+    if (!scannedTubeSize) {
+      alert('Tube Size not found in QR code.');
+      setScanned(false);
+      return;
+    }
+
+    setMaterialNo(materialNumber);
+    setTubeSize(scannedTubeSize);
+    setShowScanner(false);
+
+    alert('Material Number and Tube Size scanned successfully!');
+  } catch (error) {
+    console.log('QR SCAN ERROR:', error);
+    setScanned(false);
+  }
+};
 
 cropDataRef.current = {
   selectedImage,

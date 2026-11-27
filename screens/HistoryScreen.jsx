@@ -47,7 +47,7 @@ const filteredScans = scans.filter((scan) => {
 
   if (appliedFilters.dateRange !== 'All Time' && scan.created_at) {
     const scanDate = new Date(
-      String(scan.created_at).replace(' ', 'T')
+      String(scan.created_at).replace(' ', 'T') + 'Z'
     );
 
     const today = new Date();
@@ -257,7 +257,9 @@ return (
 
       <View style={styles.detailRow}>
         <Text style={styles.detailLabel}>Date</Text>
-        <Text style={styles.detailValue}>{selectedScan?.created_at || '—'}</Text>
+        <Text style={styles.detailValue}>{selectedScan?.created_at
+        ? new Date(selectedScan.created_at.replace(' ', 'T') + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
+        : '—'}</Text>
       </View>
 
       <View style={styles.detailRow}>
@@ -377,7 +379,7 @@ return (
       <View style={styles.cardTopRow}>
         <View>
           <Text style={styles.batchId}>{scan.batch_id}</Text>
-          <Text style={styles.scanDate}>{scan.created_at}</Text>
+          <Text style={styles.scanDate}>{new Date(scan.created_at.replace(' ', 'T') + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</Text>
         </View>
         <TouchableOpacity
           style={styles.deleteButton}

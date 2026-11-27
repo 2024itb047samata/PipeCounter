@@ -139,15 +139,15 @@ def get_scans():
         "scans": [dict(scan) for scan in scans]
     }
 
-@app.get("/scans/{scan_id}/audit-pdf")
-def download_audit_pdf(scan_id: int):
+@app.get("/scans/batch/{batch_id}/audit-pdf")
+def download_audit_pdf(batch_id: str):
     connection = get_scan_db()
 
     try:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT * FROM scans WHERE id = ?",
-            (scan_id,)
+            "SELECT * FROM scans WHERE batch_id = ?",
+            (batch_id,)
         )
         scan = cursor.fetchone()
 
@@ -244,7 +244,7 @@ def download_audit_pdf(scan_id: int):
     doc.build(story)
     buffer.seek(0)
 
-    filename = f"PipeCounter_Audit_{scan.get('batch_id', scan_id)}.pdf"
+    filename = f"PipeCounter_Audit_{batch_id}.pdf"
 
     return StreamingResponse(
         buffer,

@@ -359,6 +359,7 @@ const handleCountTubes = async () => {
 
     const savedScan = await saveScan(selectedImage, {
       tube_count: result.count,
+      quantity: quantity.trim() !== '' ? Number(quantity) : null,
       plant: plantDisplay,
       size: tubeSize || null,
       shift: currentShift,

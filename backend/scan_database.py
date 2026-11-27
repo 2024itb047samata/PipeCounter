@@ -43,12 +43,19 @@ def create_scan_table():
             size TEXT,
             shift TEXT,
             tube_count INTEGER NOT NULL,
+            quantity INTEGER,
             original_image_path TEXT NOT NULL,
             annotated_image_path TEXT,
             counted_by INTEGER,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """)
+
+    cursor.execute("PRAGMA table_info(scans)")
+    columns = [row["name"] for row in cursor.fetchall()]
+
+    if "quantity" not in columns:
+        cursor.execute("ALTER TABLE scans ADD COLUMN quantity INTEGER")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS batch_sequences (

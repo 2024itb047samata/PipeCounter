@@ -298,6 +298,7 @@ def delete_scan(scan_id: int):
 async def save_scan(
     file: UploadFile = File(...),
     tube_count: int = Form(...),
+    quantity: float = Form(None),
     plant: str = Form(None),
     size: str = Form(None),
     shift: str = Form(None),
@@ -392,10 +393,10 @@ async def save_scan(
             cursor.execute("""
                 INSERT INTO scans (
                     batch_id, plant, status, size, shift,
-                    tube_count, original_image_path,
+                    tube_count,quantity, original_image_path,
                     annotated_image_path, counted_by
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 batch_id,
                 plant,
@@ -403,6 +404,7 @@ async def save_scan(
                 size,
                 shift,
                 tube_count,
+                quantity,
                 image_path,
                 annotated_path,
                 counted_by

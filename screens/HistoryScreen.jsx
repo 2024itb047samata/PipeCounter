@@ -152,7 +152,7 @@ const handleDownload = async () => {
     const token = await getAuthToken();
 
     const result = await FileSystem.downloadAsync(
-      reportImage,
+      (await getAuthenticatedImageSource(selectedScan.id, 'annotated')).uri,
       fileUri,
       {
         headers: {
@@ -388,14 +388,35 @@ return (
       style={styles.reportCard}
       activeOpacity={0.8}
       onPress={() => {
-        setSelectedScan(scan);
-       setSelectedReport(true);
-        getAuthenticatedImageSource(scan.id, 'annotated')
-          .then(setReportImage)
-          .catch((error) => {
-            console.log('IMAGE LOAD ERROR:', error.message);
-            setReportImage(null);
-          });
+      setSelectedScan(scan);
+      setSelectedReport(true);
+      setReportImage(null);
+
+      const loadPreview = async () => {
+        try {
+          const imageSource = await getAuthenticatedImageSource(
+            scan.id,
+            'annotated'
+          );
+
+          const fileUri =
+            FileSystem.cacheDirectory + `preview_${scan.id}.jpg`;
+
+          const result = await FileSystem.downloadAsync(
+            imageSource.uri,
+            fileUri,
+            {
+              headers: imageSource.headers,
+            }
+          );
+
+          setReportImage({ uri: result.uri });
+        } catch (error) {
+          console.log('PREVIEW ERROR:', error);
+        }
+      };
+
+      loadPreview();
       }}>
       <View style={styles.cardTopRow}>
         <View>

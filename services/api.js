@@ -73,6 +73,24 @@ export const countTubes = async (imageUri) => {
   return response.data;
 };
 
+export const annotateTubes = async (imageUri) => {
+  const formData = new FormData();
+
+  formData.append('file', {
+    uri: imageUri,
+    name: 'pipes.jpg',
+    type: 'image/jpeg',
+  });
+
+  const response = await API.post('/annotate-tubes', formData, {
+    headers: {
+      'Content-Type': 'multipart/form-data',
+    },
+  });
+
+  return response.data;
+};
+
 export const saveScan = async (imageUri, scanData) => {
   const formData = new FormData();
 

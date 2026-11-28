@@ -133,12 +133,24 @@ export default function AuthScreen({ onLogin })  {
               setPassword('');
               setConfirmPassword('');
 
-            } catch (error) {
-              alert(
-                error.response?.data?.detail ||
-                'Registration failed. Please try again.'
-              );
-            }
+              } catch (error) {
+                console.log(
+                  'REGISTRATION ERROR:',
+                  error.response?.data || error.message
+                );
+
+                const errorDetail = error.response?.data?.detail;
+
+                const message = Array.isArray(errorDetail)
+                  ? errorDetail.map(item => item.msg || JSON.stringify(item)).join('\n')
+                  : typeof errorDetail === 'string'
+                    ? errorDetail
+                    : typeof errorDetail === 'object' && errorDetail !== null
+                      ? JSON.stringify(errorDetail)
+                      : 'Registration failed. Please try again.';
+
+                alert(message);
+              }
 
             return;
           }

@@ -102,14 +102,6 @@ export default function ProfileScreen({ currentUser, onLogout }) {
     0
   );
 
-  const mismatches = todayScans.filter(
-    scan =>
-      scan.quantity !== null &&
-      scan.quantity !== undefined &&
-      scan.quantity !== '' &&
-      Number(scan.quantity) !== Number(scan.tube_count)
-  ).length;
-
   const latestScan = [...scans].sort(
     (a, b) => new Date(b.created_at.replace(' ', 'T') + 'Z') -
               new Date(a.created_at.replace(' ', 'T') + 'Z')
@@ -179,13 +171,6 @@ export default function ProfileScreen({ currentUser, onLogout }) {
                 <Text style={styles.statNumber}>{totalPipes}</Text>
                 <Text style={styles.statLabel}>Total Pipes</Text>
               </View>
-
-              <View style={[styles.statCard, styles.mismatchCard]}>
-                <Text style={[styles.statNumber, styles.mismatchNumber]}>
-                  {mismatches}
-                </Text>
-                <Text style={styles.statLabel}>Mismatches</Text>
-              </View>
             </View>
 
             <View style={styles.infoCard}>
@@ -193,9 +178,6 @@ export default function ProfileScreen({ currentUser, onLogout }) {
               <Text style={styles.infoText}>
                 You have counted {totalBatches} batches containing{' '}
                 {totalPipes} pipes today.
-              </Text>
-              <Text style={styles.infoText}>
-                {mismatches} batch(es) have quantity mismatches.
               </Text>
             </View>
           </>
@@ -302,12 +284,6 @@ const styles = StyleSheet.create({
     color: '#CBD5E1',
     fontSize: 14,
     marginTop: 5,
-  },
-  mismatchCard: {
-    borderColor: '#78350F',
-  },
-  mismatchNumber: {
-    color: '#F59E0B',
   },
   infoCard: {
     backgroundColor: '#17212B',

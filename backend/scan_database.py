@@ -57,6 +57,12 @@ def create_scan_table():
     if "quantity" not in columns:
         cursor.execute("ALTER TABLE scans ADD COLUMN quantity INTEGER")
 
+    if "ai_count" not in columns:
+        cursor.execute("ALTER TABLE scans ADD COLUMN ai_count INTEGER")
+
+    if "final_count" not in columns:
+        cursor.execute("ALTER TABLE scans ADD COLUMN final_count INTEGER")
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS batch_sequences (
             scan_date TEXT PRIMARY KEY,

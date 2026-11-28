@@ -1,4 +1,3 @@
-
 import os
 import uuid
 import io
@@ -6,7 +5,6 @@ from fastapi import FastAPI, Depends
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from database import engine, Base
-import httpx
 from fastapi import UploadFile, File, Form, HTTPException
 from auth import router as auth_router, get_current_user
 import sqlite3
@@ -25,6 +23,12 @@ from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer,
     Table, TableStyle, Image as PDFImage
 )
+import base64
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+
+from AI.model import get_yolov5
+from AI.inference import count_tubes_local, annotate_tubes_local
 
 app = FastAPI(
     title="Pipe Counter API",
@@ -35,6 +39,21 @@ app.include_router(auth_router)
 Base.metadata.create_all(bind=engine)
 create_scan_table()
 os.makedirs("uploads", exist_ok=True)
+
+# Offline YOLOv5 model
+model_pipe = None
+
+# CPU inference worker
+inference_executor = ThreadPoolExecutor(max_workers=1)
+
+
+@app.on_event("startup")
+async def load_local_model():
+    global model_pipe
+
+    print("Loading offline YOLOv5 model...")
+    model_pipe = get_yolov5(0.6)
+    print("Offline YOLOv5 model loaded successfully!")
 
 app.add_middleware(
     CORSMiddleware,
@@ -56,15 +75,47 @@ def health_check():
         "status": "healthy"
     }
 
-HF_API_URL = "https://npisb-pipecountapp.hf.space/detect/json"
-HF_IMAGE_API_URL = "https://npisb-pipecountapp.hf.space/detectImage"
+@app.post("/annotate-tubes")
+async def annotate_tubes(
+    file: UploadFile = File(...),
+    current_user = Depends(get_current_user)
+):
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="Please upload a valid image.")
 
+    image_bytes = await file.read()
+
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded image is empty.")
+
+    try:
+        loop = asyncio.get_running_loop()
+
+        annotated_bytes = await loop.run_in_executor(
+            inference_executor,
+            annotate_tubes_local,
+            image_bytes,
+            model_pipe
+        )
+
+        return {
+            "image": base64.b64encode(annotated_bytes).decode("utf-8"),
+            "content_type": "image/jpeg"
+        }
+
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    except Exception as e:
+        print(f"Local annotation error: {e}")
+        raise HTTPException(status_code=500, detail="Image annotation failed.")
+    
 
 @app.post("/count-tubes")
 async def count_tubes(
     file: UploadFile = File(...),
-    current_user = Depends(get_current_user)):
-
+    current_user = Depends(get_current_user)
+):
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(
             status_code=400,
@@ -79,41 +130,26 @@ async def count_tubes(
             detail="Uploaded image is empty."
         )
 
-    files = {
-        "file": (
-            file.filename or "pipes.jpg",
-            image_bytes,
-            file.content_type
-        )
-    }
-
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            response = await client.post(
-                HF_API_URL,
-                files=files
-            )
+        loop = asyncio.get_running_loop()
 
-        response.raise_for_status()
-
-        return response.json()
-
-    except httpx.TimeoutException:
-        raise HTTPException(
-            status_code=504,
-            detail="Tube counting API timed out."
+        result = await loop.run_in_executor(
+            inference_executor,
+            count_tubes_local,
+            image_bytes,
+            model_pipe
         )
 
-    except httpx.HTTPStatusError as error:
-        raise HTTPException(
-            status_code=502,
-            detail="Hugging Face API returned an error."
-        )
+        return result
 
-    except httpx.RequestError:
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    except Exception as e:
+        print(f"Local tube counting error: {e}")
         raise HTTPException(
-            status_code=502,
-            detail="Unable to connect to Hugging Face."
+            status_code=500,
+            detail="Tube counting failed."
         )
 
 @app.get("/scans")
@@ -235,7 +271,7 @@ def download_audit_pdf(batch_id: str,
         ["Shift", str(scan.get("shift") or "—")],
         ["Timestamp", str(scan.get("created_at") or "—")],
         ["Counted By (User ID)", str(scan.get("counted_by") or "—")],
-        ["AI Tube Count", str(scan.get("tube_count") or 0)],
+        ["Final Count(AI + Manual)", str(scan.get("final_count") or 0)],
     ]
 
     table = Table(details, colWidths=[55 * mm, 110 * mm])
@@ -336,6 +372,8 @@ async def save_scan(
     plant: str = Form(None),
     size: str = Form(None),
     shift: str = Form(None),
+    ai_count: int = Form(None),
+    final_count: int = Form(None),
     current_user = Depends(get_current_user)
 ):
     if not file.content_type or not file.content_type.startswith("image/"):
@@ -360,28 +398,20 @@ async def save_scan(
     with open(image_path, "wb") as image_file:
         image_file.write(image_bytes)
 
+ 
     try:
-        files = {
-            "file": (
-                file.filename or "scan.jpg",
-                image_bytes,
-                file.content_type
-            )
-        }
+        loop = asyncio.get_running_loop()
 
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            response = await client.post(HF_IMAGE_API_URL, files=files)
-
-        response.raise_for_status()
-
-        if not response.headers.get("content-type", "").startswith("image/"):
-            raise HTTPException(
-                status_code=502,
-                detail="Annotated image was not returned by the detection API."
-            )
+        annotated_bytes = await loop.run_in_executor(
+            inference_executor,
+            annotate_tubes_local,
+            image_bytes,
+            model_pipe
+        )
 
         with open(annotated_path, "wb") as annotated_file:
-            annotated_file.write(response.content)
+            annotated_file.write(annotated_bytes)
+
 
         connection = get_scan_db()
         cursor = connection.cursor()
@@ -423,25 +453,30 @@ async def save_scan(
                 f"{plant_code}{product_code}{shift_code}"
                 f"{sequence:03d}"
             )
+            final_value = final_count if final_count is not None else tube_count
+            ai_value = ai_count if ai_count is not None else tube_count
 
             cursor.execute("""
                 INSERT INTO scans (
                     batch_id, plant, status, size, shift,
                     tube_count,quantity, original_image_path,
-                    annotated_image_path, counted_by
+                    annotated_image_path, counted_by,
+                    ai_count, final_count
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 batch_id,
                 plant,
                 "Completed",
                 size,
                 shift,
-                tube_count,
+                final_value,
                 quantity,
                 image_path,
                 annotated_path,
-                current_user.id
+                current_user.id,
+                ai_value,
+                final_value
             ))
 
             connection.commit()
@@ -466,15 +501,6 @@ async def save_scan(
 
         finally:
             connection.close()
-
-    except httpx.TimeoutException:
-        raise HTTPException(status_code=504, detail="Image annotation timed out.")
-
-    except httpx.HTTPStatusError:
-        raise HTTPException(status_code=502, detail="Image annotation API returned an error.")
-
-    except httpx.RequestError:
-        raise HTTPException(status_code=502, detail="Unable to connect to Hugging Face.")
 
     finally:
 

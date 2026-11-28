@@ -14,9 +14,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import React, { useState, useEffect, useRef } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { Picker } from '@react-native-picker/picker';
-import { countTubes, saveScan } from '../services/api';
+import { countTubes, annotateTubes, saveScan } from '../services/api';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as FileSystem from 'expo-file-system/legacy';
 
 
 export default function HomeScreen({ currentUser }) {
@@ -37,13 +38,28 @@ const [isCounting, setIsCounting] = useState(false);
 const [countingStatus, setCountingStatus] = useState('');
 const progressAnim = useRef(new Animated.Value(0)).current;
 const [tubeCount, setTubeCount] = useState(null);
+const [annotatedImage, setAnnotatedImage] = useState(null);
 const [selection, setSelection] = useState(null);
 const [circles, setCircles] = useState([]);
+const addedCount = circles.filter(
+  circle => circle.type === 'add'
+).length;
+
+const removedCount = circles.filter(
+  circle => circle.type === 'remove'
+).length;
+
+const finalCount =
+  tubeCount !== null
+    ? tubeCount + addedCount - removedCount
+    : null;
+
 const selectionStart = useRef(null);
 const [imageSize, setImageSize] = useState({
   width: 0,
   height: 0,
 });
+const imageCanvasRef = useRef(null);
 const [sourceImageSize, setSourceImageSize] = useState({
   width: 0,
   height: 0,
@@ -54,6 +70,8 @@ const activeToolRef = useRef(activeTool);
 activeToolRef.current = activeTool;
 const panOffsetRef = useRef(panOffset);
 panOffsetRef.current = panOffset;
+const zoomRef = useRef(zoom);
+zoomRef.current = zoom;
 const scrollViewRef = useRef(null);
 const resultsSectionY = useRef(0);
 const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -118,21 +136,37 @@ const cropDataRef = useRef({});
 const panResponder = useRef(
   PanResponder.create({
     onStartShouldSetPanResponder: () =>
-      ['PAN', 'ENCIRCLE PART', 'ADD CIRCLE'].includes(activeToolRef.current),
+      ['PAN', 'ENCIRCLE PART', 'ADD CIRCLE', 'REMOVE CIRCLE'].includes(activeToolRef.current),
+
+    onMoveShouldSetPanResponder: () =>
+      ['PAN', 'ENCIRCLE PART', 'ADD CIRCLE', 'REMOVE CIRCLE'].includes(activeToolRef.current),
+
+    onPanResponderTerminationRequest: () => false,
+
+    onPanResponderTerminate: () => {
+      selectionStart.current = null;
+      dragStart.current = null;
+      setSelection(null);
+    },
 
     onPanResponderGrant: (event) => {
-      const { locationX, locationY } = event.nativeEvent;
+      const { locationX, locationY, pageX, pageY } = event.nativeEvent;
 
       if (activeToolRef.current === 'PAN') {
         dragStart.current = { ...panOffsetRef.current };
-      } else {
-        selectionStart.current = { x: locationX, y: locationY };
-        setSelection({
-          x: locationX,
-          y: locationY,
-          width: 0,
-          height: 0,
-        });
+      } else if (
+        ['ENCIRCLE PART', 'ADD CIRCLE', 'REMOVE CIRCLE'].includes(activeToolRef.current)
+      ) {
+        selectionStart.current = { x: locationX, y: locationY, pageX, pageY,};
+
+        if (activeToolRef.current === 'ENCIRCLE PART') {
+          setSelection({
+            x: locationX,
+            y: locationY,
+            width: 0,
+            height: 0,
+          });
+        }
       }
     },
 
@@ -145,7 +179,7 @@ const panResponder = useRef(
       }
 
       if (
-        ['ENCIRCLE PART', 'ADD CIRCLE'].includes(activeToolRef.current) &&
+        activeToolRef.current === 'ENCIRCLE PART' &&
         selectionStart.current
       ) {
         const start = selectionStart.current;
@@ -159,122 +193,171 @@ const panResponder = useRef(
       }
     },
 
-onPanResponderRelease: async (event, gestureState) => {
-  if (activeToolRef.current === 'PAN') {
-    dragStart.current = null;
-    return;
-  }
-
-  if (!selectionStart.current) return;
-
-  if (activeToolRef.current === 'ADD CIRCLE') {
-  const start = selectionStart.current;
-
-  const circle = {
-    x: Math.min(start.x, start.x + gestureState.dx),
-    y: Math.min(start.y, start.y + gestureState.dy),
-    width: Math.abs(gestureState.dx),
-    height: Math.abs(gestureState.dy),
-  };
-
-  if (circle.width > 10 && circle.height > 10) {
-    setCircles(previous => [...previous, circle]);
-  }
-
-  setSelection(null);
-  selectionStart.current = null;
-  return;
-}
-
-  const start = selectionStart.current;
-
-  const selectionX = Math.min(start.x, start.x + gestureState.dx);
-  const selectionY = Math.min(start.y, start.y + gestureState.dy);
-  const selectionWidth = Math.abs(gestureState.dx);
-  const selectionHeight = Math.abs(gestureState.dy);
-
-  if (selectionWidth > 20 && selectionHeight > 20) {
-    try {
-      const {
-        selectedImage,
-        sourceImageSize,
-        imageOffsetX,
-        imageOffsetY,
-        imageFitScale,
-      } = cropDataRef.current;
-
-      if (!selectedImage || !sourceImageSize.width || !imageFitScale) {
+    onPanResponderRelease: async (event, gestureState) => {
+      if (activeToolRef.current === 'PAN') {
+        dragStart.current = null;
         return;
       }
 
-      const originX = Math.max(
-        0,
-        Math.floor((selectionX - imageOffsetX) / imageFitScale)
-      );
+      if (!selectionStart.current) return;
 
-      const originY = Math.max(
-        0,
-        Math.floor((selectionY - imageOffsetY) / imageFitScale)
-      );
+      const start = selectionStart.current;
 
-      const right = Math.min(
-        sourceImageSize.width,
-        Math.ceil(
-          (selectionX + selectionWidth - imageOffsetX) / imageFitScale
-        )
-      );
+      if (
+        ['ADD CIRCLE', 'REMOVE CIRCLE'].includes(activeToolRef.current)
+        ) {
+        const moved =
+          Math.abs(gestureState.dx) > 12 ||
+          Math.abs(gestureState.dy) > 12;
 
-      const bottom = Math.min(
-        sourceImageSize.height,
-        Math.ceil(
-          (selectionY + selectionHeight - imageOffsetY) / imageFitScale
-        )
-      );
+        if (!moved) {
+        const canvasPosition = await new Promise(resolve => {
+          imageCanvasRef.current.measureInWindow((x, y) => {
+            resolve({ x, y });
+          });
+        });
 
-      const cropWidth = right - originX;
-      const cropHeight = bottom - originY;
+        const touchX = start.x;
+        const touchY = start.y;
 
-      if (cropWidth <= 0 || cropHeight <= 0) {
-        return;
-      }
+        const {
+          sourceImageSize: currentSourceImageSize,
+          imageOffsetX: currentImageOffsetX,
+          imageOffsetY: currentImageOffsetY,
+          imageFitScale: currentImageFitScale,
+        } = cropDataRef.current;
 
-      const croppedImage = await ImageManipulator.manipulateAsync(
-        selectedImage,
-        [
-          {
-            crop: {
-              originX,
-              originY,
-              width: cropWidth,
-              height: cropHeight,
+        const fittedWidth =
+          currentSourceImageSize.width * currentImageFitScale;
+
+        const fittedHeight =
+          currentSourceImageSize.height * currentImageFitScale;
+
+        const centerX = currentImageOffsetX + fittedWidth / 2;
+        const centerY = currentImageOffsetY + fittedHeight / 2;
+
+        const zoomValue = zoomRef.current;
+        const pan = panOffsetRef.current;
+
+        const imageX =
+          (touchX - centerX) / zoomValue + centerX - pan.x;
+
+          const imageY =
+          (touchY - centerY) / zoomValue + centerY - pan.y;
+
+        const nx = (imageX - currentImageOffsetX) / fittedWidth;
+        const ny = (imageY - currentImageOffsetY) / fittedHeight;
+
+          if (
+            fittedWidth > 0 &&
+            fittedHeight > 0 &&
+            nx >= 0 && nx <= 1 &&
+            ny >= 0 && ny <= 1
+          ) {
+            setCircles(previous => [
+            ...previous,
+            {
+              nx,
+              ny,
+              type: activeToolRef.current === 'ADD CIRCLE' ? 'add' : 'remove',
             },
-          },
-        ],
-        {
-          compress: 1,
-          format: ImageManipulator.SaveFormat.JPEG,
+          ]);
+          }
         }
-      );
 
-      setSelectedImage(croppedImage.uri);
+        selectionStart.current = null;
+        setSelection(null);
+        return;
+      }
 
-      Image.getSize(croppedImage.uri, (width, height) => {
-        setSourceImageSize({ width, height });
-      });
+      // Existing ENCIRCLE PART crop functionality
+      const selectionX = Math.min(start.x, start.x + gestureState.dx);
+      const selectionY = Math.min(start.y, start.y + gestureState.dy);
+      const selectionWidth = Math.abs(gestureState.dx);
+      const selectionHeight = Math.abs(gestureState.dy);
 
-      setSelection(null);
-      setCircles([]);
-      setZoom(1);
-      setPanOffset({ x: 0, y: 0 });
-      setTubeCount(null);
+      if (selectionWidth > 20 && selectionHeight > 20) {
+        try {
+          const {
+            selectedImage,
+            sourceImageSize,
+            imageOffsetX,
+            imageOffsetY,
+            imageFitScale,
+          } = cropDataRef.current;
 
-    } catch (error) {
-      console.log('IMAGE CROP ERROR:', error);
-    }
-  }
+          if (!selectedImage || !sourceImageSize.width || !imageFitScale) {
+            return;
+          }
 
-  selectionStart.current = null;
-},
+          const originX = Math.max(
+            0,
+            Math.floor((selectionX - imageOffsetX) / imageFitScale)
+          );
+
+          const originY = Math.max(
+            0,
+            Math.floor((selectionY - imageOffsetY) / imageFitScale)
+          );
+
+          const right = Math.min(
+            sourceImageSize.width,
+            Math.ceil(
+              (selectionX + selectionWidth - imageOffsetX) / imageFitScale
+            )
+          );
+
+          const bottom = Math.min(
+            sourceImageSize.height,
+            Math.ceil(
+              (selectionY + selectionHeight - imageOffsetY) / imageFitScale
+            )
+          );
+
+          const cropWidth = right - originX;
+          const cropHeight = bottom - originY;
+
+          if (cropWidth <= 0 || cropHeight <= 0) {
+            return;
+          }
+
+          const croppedImage = await ImageManipulator.manipulateAsync(
+            selectedImage,
+            [
+              {
+                crop: {
+                  originX,
+                  originY,
+                  width: cropWidth,
+                  height: cropHeight,
+                },
+              },
+            ],
+            {
+              compress: 1,
+              format: ImageManipulator.SaveFormat.JPEG,
+            }
+          );
+
+          setSelectedImage(croppedImage.uri);
+
+          Image.getSize(croppedImage.uri, (width, height) => {
+            setSourceImageSize({ width, height });
+          });
+
+          setSelection(null);
+          setCircles([]);
+          setZoom(1);
+          setPanOffset({ x: 0, y: 0 });
+          setTubeCount(null);
+          setAnnotatedImage(null);
+        } catch (error) {
+          console.log('IMAGE CROP ERROR:', error);
+        }
+      }
+
+      selectionStart.current = null;
+    },
   })
 ).current;
 
@@ -299,6 +382,7 @@ const pickImage = async () => {
     setCircles([]);
     setPanOffset({ x: 0, y: 0 });
     setTubeCount(null);
+    setAnnotatedImage(null);
   }
 };
 
@@ -329,6 +413,7 @@ const takePhoto = async () => {
     setCircles([]);
     setPanOffset({ x: 0, y: 0 });
     setTubeCount(null);
+    setAnnotatedImage(null);
   }
 };
 
@@ -337,29 +422,69 @@ const handleCountTubes = async () => {
     alert('Please select an image first.');
     return;
   }
-    if (!plantDisplay) {
-    alert('Please select a plant first.');
+
+  if (!plantDisplay) {
+    alert('Please select a plant.');
     return;
   }
 
   if (!status) {
-    alert('Please select a status first.');
+    alert('Please select a status.');
     return;
   }
 
   try {
     setIsCounting(true);
-    setCountingStatus('Uploading image and analysing tubes...');
+    setCountingStatus('Counting tubes...');
     setTubeCount(null);
+    setAnnotatedImage(null);
+    setCircles([]);
 
     const result = await countTubes(selectedImage);
 
-    setCountingStatus('Saving counting results...');
+    setCountingStatus('Generating annotated image...');
+    const annotation = await annotateTubes(selectedImage);
 
+
+    const annotatedUri =
+      FileSystem.cacheDirectory + `annotated_${Date.now()}.jpg`;
+
+    await FileSystem.writeAsStringAsync(
+      annotatedUri,
+      annotation.image,
+      { encoding: FileSystem.EncodingType.Base64 }
+    );
+
+    setAnnotatedImage(annotatedUri);
     setTubeCount(result.count);
 
+    setCountingStatus('Counting completed. Verify the result.');
+  } catch (error) {
+    console.error('COUNTING ERROR:', error);
+    alert(
+      error.response?.data?.detail ||
+      error.message ||
+      'Failed to count tubes.'
+    );
+  } finally {
+    setIsCounting(false);
+  }
+};
+
+const handleSaveScan = async () => {
+  if (tubeCount === null || !selectedImage) {
+    alert('Please count the tubes first.');
+    return;
+  }
+
+  try {
+    setIsCounting(true);
+    setCountingStatus('Saving verified count...');
+
     const savedScan = await saveScan(selectedImage, {
-      tube_count: result.count,
+      tube_count: finalCount,
+      ai_count: tubeCount,
+      final_count: finalCount,
       quantity: quantity.trim() !== '' ? Number(quantity) : null,
       plant: plantDisplay,
       size: tubeSize || null,
@@ -369,25 +494,37 @@ const handleCountTubes = async () => {
 
     setSelectedBatchId(savedScan.batch_id);
     setCountedQuantity(quantity);
+
+    // Clear the completed scan from the Home Screen
     setSelectedImage(null);
+    setAnnotatedImage(null);
+    setOriginalImage(null);
     setMaterialNo('');
     setMaterialDesc('');
     setTubeSize('');
     setQuantity('');
     setStatus('');
     setPlantDisplay('');
+    setTubeCount(null);
+    setCircles([]);
+    setSelection(null);
+    setZoom(1);
+    setPanOffset({ x: 0, y: 0 });
 
+    alert('Verified tube count saved successfully!');
     console.log('SCAN SAVED:', savedScan);
 
   } catch (error) {
-    console.log(
-      'COUNTING/SAVING ERROR:',
-      error.response?.data || error.message
+    console.error('SAVE SCAN ERROR:', error);
+    alert(
+      error.response?.data?.detail ||
+      error.message ||
+      'Failed to save scan.'
     );
   } finally {
-  setIsCounting(false);
-  setCountingStatus('');
-}
+    setIsCounting(false);
+    setCountingStatus('');
+  }
 };
 
 const imageFitScale =
@@ -483,48 +620,80 @@ cropDataRef.current = {
     <View style={styles.imagePlaceholder}>
       {selectedImage ? (
         <View
+          ref={imageCanvasRef}
           style={styles.imageCanvas}
           onLayout={(event) => {
             const { width, height } = event.nativeEvent.layout;
             setImageSize({ width, height });
           }}
-          {...(['PAN', 'ENCIRCLE PART','ADD CIRCLE'].includes(activeTool)
-            ? panResponder.panHandlers
-            : {})}
         >
           <Image
-            source={{ uri: selectedImage }}
-            style={{
+              pointerEvents="none"
+              source={{ uri: annotatedImage || selectedImage }}
+              style={{
               position: 'absolute',
               width: fittedImageWidth,
               height: fittedImageHeight,
               left: imageOffsetX,
               top: imageOffsetY,
               transform: [
+                { scale: zoom },
                 { translateX: panOffset.x },
                 { translateY: panOffset.y },
-                { scale: zoom },
               ],
             }}
             resizeMode="contain"
           />
-          {circles.map((circle, index) => (
-  <View
-    key={index}
-    pointerEvents="none"
-    style={{
-      position: 'absolute',
-      left: circle.x,
-      top: circle.y,
-      width: circle.width,
-      height: circle.height,
-      borderWidth: 2,
-      borderColor: '#F59E0B',
-      borderRadius: 999,
-      backgroundColor: 'transparent',
-    }}
-  />
-))}
+        <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: imageOffsetX,
+          top: imageOffsetY,
+          width: fittedImageWidth,
+          height: fittedImageHeight,
+          transform: [
+            { scale: zoom },
+            { translateX: panOffset.x },
+            { translateY: panOffset.y },
+          ],
+        }}
+      >
+      {circles.map((circle, index) => {
+        const circleSize = Math.min(
+          fittedImageWidth,
+          fittedImageHeight
+        ) * 0.035;
+
+        return (
+          <View
+            key={index}
+            style={{
+              position: 'absolute',
+              left: circle.nx * fittedImageWidth - circleSize / 2,
+              top: circle.ny * fittedImageHeight - circleSize / 2,
+              width: circleSize,
+              height: circleSize,
+              borderWidth: 1.5,
+              borderColor: circle.type === 'add' ? '#F59E0B' : '#EF4444',
+              borderRadius: circleSize / 2,
+              backgroundColor:
+                circle.type === 'add'
+                  ? 'rgba(245,158,11,0.12)'
+                  : 'rgba(239,68,68,0.15)',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+          {circle.type === 'remove' && (
+            <Text style={{ color: '#EF4444', fontWeight: 'bold', fontSize: 17 }}>
+              ×
+            </Text>
+          )}
+        </View>
+        );
+      })} 
+      </View>
 
           {selection && (
             <View
@@ -542,6 +711,9 @@ cropDataRef.current = {
               }}
             />
           )}
+          {['PAN', 'ENCIRCLE PART', 'ADD CIRCLE', 'REMOVE CIRCLE'].includes(activeTool) && (
+          <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
+        )}
         </View>
         ) : (
           <>
@@ -569,8 +741,11 @@ cropDataRef.current = {
 
         <View style={styles.toolbar}>
           {[
-            ['PAN', 'ADD CIRCLE', 'ZOOM IN'],
+            ['PAN', 'ZOOM IN'],
             ['ZOOM OUT', 'RESET', 'ENCIRCLE PART'],
+            ...(tubeCount !== null
+              ? [['ADD CIRCLE', 'REMOVE CIRCLE']]
+              : []),
             ['DELETE'],
           ].map((row, rowIndex) => (
             <View
@@ -596,6 +771,7 @@ cropDataRef.current = {
                       setCircles([]);
                       setZoom(1);
                       setTubeCount(null);
+                      setAnnotatedImage(null);
                       setImageSize({ width: 0, height: 0 });
                       setPanOffset({ x: 0, y: 0 });
                       setOriginalImage(null);
@@ -624,6 +800,7 @@ cropDataRef.current = {
                       setZoom(1);
                       setPanOffset({ x: 0, y: 0 });
                       setTubeCount(null);
+                      setAnnotatedImage(null);
                     }
                   }}
                 style={[
@@ -842,6 +1019,21 @@ cropDataRef.current = {
             </Text>
           </View>
         )}
+                {tubeCount !== null && (
+          <TouchableOpacity
+            style={[
+              styles.countButton,
+               { backgroundColor: '#00a2f9' },
+              isCounting && styles.disabledButton,
+            ]}
+            disabled={isCounting}
+            onPress={handleSaveScan}
+          >
+            <Text style={styles.countButtonText}>
+              {isCounting ? 'SAVING...' : 'SAVE VERIFIED COUNT'}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
     <View
@@ -855,19 +1047,17 @@ cropDataRef.current = {
         </Text>
 
       <View style={styles.totalCount}>
-        <Text style={styles.countLabel}>TOTAL TUBES</Text>
+        <Text style={styles.countLabel}>AI COUNT</Text>
         <Text style={styles.countValue}>
           {tubeCount !== null ? tubeCount : '--'}
         </Text>
-        {tubeCount !== null &&
-          countedQuantity.trim() !== '' &&
-          Number(countedQuantity) !== tubeCount && (
-            <Text style={styles.mismatchText}>
-              {Number(countedQuantity) > tubeCount
-                ? `Short by ${Number(countedQuantity) - tubeCount} tubes`
-                : `Over by ${tubeCount - Number(countedQuantity)} tubes`}
-            </Text>
-        )}
+      </View>
+
+      <View style={[styles.totalCount, { marginTop: 15 }]}>
+        <Text style={styles.countLabel}>FINAL COUNT</Text>
+        <Text style={styles.countValue}>
+          {finalCount !== null ? finalCount : '--'}
+        </Text>
       </View>
     </View>
 

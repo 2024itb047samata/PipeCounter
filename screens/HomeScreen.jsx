@@ -517,7 +517,6 @@ const handleSaveScan = async () => {
     setZoom(1);
     setPanOffset({ x: 0, y: 0 });
 
-    alert('Verified tube count saved successfully!');
     console.log('SCAN SAVED:', savedScan);
 
   } catch (error) {

@@ -28,7 +28,13 @@ const [activeTool, setActiveTool] = useState('');
 const [zoom, setZoom] = useState(1);
 const [materialNo, setMaterialNo] = useState('');
 const [materialDesc, setMaterialDesc] = useState('');
-const currentHour = new Date().getHours();
+const currentHour = Number(
+  new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).format(new Date())
+);
 const [tubeSize, setTubeSize] = useState('');
 const [quantity, setQuantity] = useState('');
 const [countedQuantity, setCountedQuantity] = useState('');

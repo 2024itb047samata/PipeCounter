@@ -21,3 +21,4 @@ gitpython
 torch
 torchvision
 ultralytics
+psycopg2-binary

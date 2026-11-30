@@ -2,7 +2,7 @@ import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const API = axios.create({
-  baseURL: 'http://10.21.170.149:8000',
+  baseURL: 'https://pipecounter-git-1047363534391.asia-south1.run.app',
   headers: {
     'Content-Type': 'application/json',
   },

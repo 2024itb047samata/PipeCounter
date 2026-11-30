@@ -22,7 +22,7 @@ from database import engine, Base, get_db
 from models import Scan
 from sqlalchemy.orm import Session
 from scan_database import generate_batch_sequence
-from datetime import datetime
+from datetime import datetime, timezone
 
 from AI.model import get_yolov5
 from AI.inference import count_tubes_local, annotate_tubes_local
@@ -160,7 +160,7 @@ def get_scans(
     return {
         "total": len(scans),
         "scans": [
-            {c.name: getattr(scan, c.name) for c in Scan.__table__.columns}
+                        {c.name: (getattr(scan, c.name).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] if c.name == "created_at" else getattr(scan, c.name)) for c in Scan.__table__.columns}
             for scan in scans
         ]
     }
